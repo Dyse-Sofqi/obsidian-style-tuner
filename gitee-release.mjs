@@ -115,9 +115,9 @@ const existingResponse = await fetch(
   `https://gitee.com/api/v5/repos/${giteeRepo}/releases/tags/${encodeURIComponent(tag)}`,
   { headers: { Authorization: `token ${token}` } },
 );
-let release;
-if (existingResponse.ok) {
-  release = await existingResponse.json();
+// 该 tag 没有 release 时 Gitee 返回 200 + null body（而非 404），要按「不存在」处理
+let release = existingResponse.ok ? await existingResponse.json().catch(() => null) : null;
+if (release && release.id) {
   console.log(`Gitee 上已有 ${tag} 的 release（id=${release.id}），复用不重建`);
 } else {
   release = await giteeApi(`/repos/${giteeRepo}/releases`, {
