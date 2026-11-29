@@ -392,3 +392,16 @@ export function inheritYamlKeys(current: string[], source: string[]): string[] {
 
   return merged;
 }
+
+/**
+ * 「属性显示名」的一条映射：键名 → 显示名。
+ *
+ * 译名解耦的落点：显示名只服务展示（非英文界面下属性页签的键名替身），
+ * **不要求键进入「要插入的键」**——文档键 / 临时键同样可以配，避免「为了一个
+ * 译名把键变成标准键、每篇文档多一个待登记空行」的副作用。插入与排序都
+ * 与它无关。
+ */
+export interface PropertyDisplayNameEntry {
+  key: string;
+  name: string;
+}

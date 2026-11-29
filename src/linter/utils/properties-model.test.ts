@@ -261,3 +261,88 @@ describe('applyPendingValues', () => {
     expect(applyPendingValues(fm, new Map())).toBe(fm);
   });
 });
+
+describe('buildPropertyRows 优先级行序（A2 全表生效）', () => {
+  const frontmatter = { created: 'x', status: 'y' };
+  const entries = [entry('title'), entry('tags')];
+
+  it('命中的行（含文档键）按列表位次提到最前，未命中的保持原段序', () => {
+    const rows = buildPropertyRows({
+      frontmatter,
+      entries,
+      priorityKeys: ['created', 'tags'],
+      useLabels: false,
+    });
+    expect(rows.map((row) => row.key)).toEqual(['created', 'tags', 'title', 'status']);
+  });
+
+  it('列表项规整：去空白、剥尾部冒号，大小写不敏感', () => {
+    const rows = buildPropertyRows({
+      frontmatter,
+      entries,
+      priorityKeys: ['  Created: ', 'TAGS:'],
+      useLabels: false,
+    });
+    expect(rows.map((row) => row.key)).toEqual(['created', 'tags', 'title', 'status']);
+  });
+
+  it('重复列表项取首次位次', () => {
+    const rows = buildPropertyRows({
+      frontmatter,
+      entries,
+      priorityKeys: ['status', 'created', 'status'],
+      useLabels: false,
+    });
+    // tags 不在列表里，留在标准段殿后
+    expect(rows.map((row) => row.key)).toEqual(['status', 'created', 'title', 'tags']);
+  });
+
+  it('没传或全未命中时保持原段序（标准键 → 文档键）', () => {
+    const miss = buildPropertyRows({ frontmatter, entries, priorityKeys: ['zzz'], useLabels: false });
+    expect(miss.map((row) => row.key)).toEqual(['title', 'tags', 'created', 'status']);
+    const plain = buildPropertyRows({ frontmatter, entries, useLabels: false });
+    expect(plain.map((row) => row.key)).toEqual(['title', 'tags', 'created', 'status']);
+  });
+
+  it('优先级键没出现在任何行里就不产生行（排序不管造行）', () => {
+    const rows = buildPropertyRows({
+      frontmatter,
+      entries,
+      priorityKeys: ['author'],
+      useLabels: false,
+    });
+    expect(rows.map((row) => row.key)).toEqual(['title', 'tags', 'created', 'status']);
+  });
+});
+
+describe('buildPropertyRows 译名解耦（displayNames）', () => {
+  it('文档键从映射获得显示名（非英文界面）', () => {
+    const rows = buildPropertyRows({
+      frontmatter: { author: '张三' },
+      entries: [],
+      displayNames: { author: '作者' },
+      useLabels: true,
+    });
+    expect(rows[0].displayName).toBe('作者');
+  });
+
+  it('英文界面不套显示名', () => {
+    const rows = buildPropertyRows({
+      frontmatter: { author: '张三' },
+      entries: [],
+      displayNames: { author: '作者' },
+      useLabels: false,
+    });
+    expect(rows[0].displayName).toBeUndefined();
+  });
+
+  it('标准键条目自带的译名优先于映射', () => {
+    const rows = buildPropertyRows({
+      frontmatter: { title: 'x' },
+      entries: [{ ...entry('title'), label: '标题' }],
+      displayNames: { title: '题目' },
+      useLabels: true,
+    });
+    expect(rows[0].displayName).toBe('标题');
+  });
+});

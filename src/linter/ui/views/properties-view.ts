@@ -24,6 +24,7 @@ import { ListValueSuggest } from '../components/list-value-suggest';
 import { PropertyKeySuggest, propertyKeyIcon } from '../components/property-key-suggest';
 import { ListValueIndex } from '../../utils/list-values';
 import { renameVaultTag, VaultTagIndex } from '../../utils/vault-tag-index';
+import type { PropertyDisplayNameEntry } from '../../utils/yaml-attributes';
 import { TagRenameModal } from '../modals/tag-rename-modal';
 
 /**
@@ -94,6 +95,13 @@ export class PropertiesView extends ItemView {
   private activeTab: PropertiesViewTab = 'document';
   /** 属性管理页签：是否隐藏使用次数为 0 的键（默认勾选，会话内记忆）。 */
   private hideZeroCount = true;
+
+  /** 属性管理译名单元格的防抖落盘计时器（整表一份，连打只存最后一次）。 */
+  private displayNameSaveTimer: number | null = null;
+  /** 正在编辑译名的那一行的键：列表重画（防抖落盘/元数据更新）后把焦点送回去。 */
+  private manageFocusKey: string | null = null;
+  /** 有译名改动还没被任何一次重画反映（编辑中 refreshConfig 被跳过时置脏）。 */
+  private displayNameDirty = false;
 
   private tabButtons = new Map<PropertiesViewTab, HTMLElement>();
   private tabPanes = new Map<PropertiesViewTab, HTMLElement>();
@@ -226,6 +234,8 @@ export class PropertiesView extends ItemView {
     });
     this.addInputEl.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter') return;
+      // 输入法组合中的 Enter 是「确认拼音」，不是提交
+      if (event.isComposing) return;
       // 回车永远确认输入框原文（Tab 才补全候选，见 TabCompleteSuggest）。弹层
       // 开着时基类已在捕获阶段确认过一次并清空输入框，这里拿到空串自然空转；
       // 弹层没开时这里才是真正干活的那次
@@ -258,7 +268,8 @@ export class PropertiesView extends ItemView {
     });
     toggle.createSpan({ text: getTextInLanguage('properties-view.manage-hide-zero') });
 
-    this.manageListEl = pane.createDiv('style-tuner-properties-stat-list');
+    // 专属类:三列表格的列宽只该作用于属性管理,标签管理仍是两列横向布局
+    this.manageListEl = pane.createDiv('style-tuner-properties-stat-list style-tuner-properties-manage-list');
   }
 
   /** 页签三「标签管理」：全库标签清单。 */
@@ -291,10 +302,24 @@ export class PropertiesView extends ItemView {
     this.renderTimer = null;
     if (this.statRenderTimer !== null) window.clearTimeout(this.statRenderTimer);
     this.statRenderTimer = null;
+    if (this.displayNameSaveTimer !== null) {
+      // 关视图时还有没落盘的译名编辑：立即存，别丢字
+      window.clearTimeout(this.displayNameSaveTimer);
+      this.displayNameSaveTimer = null;
+      void this.plugin.saveSettings();
+    }
   }
 
-  /** 设置里改了「要插入的键」之后由 linter 调用。 */
+  /**
+   * 设置变化后让已打开的属性视图重读配置。
+   *
+   * 正在编辑译名时跳过：此刻的设置变化往往就是那次编辑本身（输入 → 防抖落盘 →
+   * saveSettings → 回到这里），输入框里已经是最新状态，重建只会把焦点和输入法
+   * 组合拆走（「输入一个字就被踢出编辑」就是它）。被跳过的刷新由 `displayNameDirty`
+   * 记账，失焦补画时一并结算——文档页签的译名由此同步。
+   */
   refreshConfig(): void {
+    if (this.manageFocusKey && this.activeTab === 'manage') return;
     this.scheduleRender(0);
   }
 
@@ -464,6 +489,34 @@ export class PropertiesView extends ItemView {
     return normalizeYamlAttributeEntries(config?.['text-to-insert']);
   }
 
+  /** 「YAML 键优先级排序」规则里配置的键（标签页行序与文档物理排序共用这份输入）。 */
+  private getPriorityKeys(): string[] {
+    const config = this.plugin.settings?.ruleConfigs?.['yaml-key-sort'] as
+      | { 'yaml-key-priority-sort-order'?: unknown }
+      | undefined;
+    const raw = config?.['yaml-key-priority-sort-order'];
+    return Array.isArray(raw) ? raw.map((key) => String(key)) : [];
+  }
+
+  /** 「属性显示名」映射（键名小写 → 显示名），译名解耦后的回退来源。 */
+  private getDisplayNames(): Record<string, string> {
+    const config = this.plugin.settings?.ruleConfigs?.['insert-yaml-attributes'] as
+      | { 'property-display-names'?: unknown }
+      | undefined;
+    const raw = config?.['property-display-names'];
+    if (!Array.isArray(raw)) return {};
+
+    const map: Record<string, string> = {};
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const record = item as { key?: unknown; name?: unknown };
+      const key = typeof record.key === 'string' ? record.key.trim().toLowerCase() : '';
+      const name = typeof record.name === 'string' ? record.name.trim() : '';
+      if (key && name) map[key] = name;
+    }
+    return map;
+  }
+
   private readFrontmatter(file: TFile): Record<string, unknown> | null {
     const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
     if (!frontmatter && this.pendingValues.size === 0) return null;
@@ -508,6 +561,8 @@ export class PropertiesView extends ItemView {
         // 英文界面不翻译：键名本身就是英文，译名只会多一层隔阂。
         // 语言在会话内不会变，所以每次渲染现算一次即可。
         useLabels: !isEnglishUi(),
+        priorityKeys: this.getPriorityKeys(),
+        displayNames: this.getDisplayNames(),
       });
 
       if (rows.length === 0) {
@@ -528,14 +583,19 @@ export class PropertiesView extends ItemView {
   }
 
   /**
-   * 属性管理列表：全库出现过的属性键，按使用笔记数从高到低。
+   * 属性管理列表：三列表格（属性 / 译名 / 统计），全库出现过的属性键，
+   * 按使用笔记数从高到低。
    *
    * 数据与「添加属性」的下拉候选同源（`allVaultPropertyKeys`），但**不做任何
    * 排除**——这里是全库清单，当前笔记有没有、是不是标准键都照列。使用次数为 0
    * 的键来自 types.json 里登记过、还没被任何笔记用到的条目，用复选框按需隐藏。
+   * 译名列行内编辑「属性显示名」映射（与设置页同一份数据），单击属性列跳搜索。
    */
   private renderManage(): void {
     if (!this.manageListEl) return;
+    // 先抄下焦点键再清空列表：正在聚焦的输入框被摘走时，浏览器可能补发 blur
+    // 把 manageFocusKey 清掉——重画结束后的回焦点要用这份抄本，不能信活值
+    const focusKey = this.manageFocusKey;
     this.manageListEl.empty();
 
     const options = rankPropertyKeyOptions(
@@ -555,13 +615,149 @@ export class PropertiesView extends ItemView {
       return;
     }
 
+    // 三列表格：属性 / 译名 / 统计。译名列行内直接编辑「属性显示名」映射，
+    // 与设置页里那份列表写的是同一份数据
+    const header = this.manageListEl.createDiv('style-tuner-properties-table-header');
+    header.createSpan({
+      cls: 'style-tuner-property-stat-key',
+      text: getTextInLanguage('properties-view.manage-col-property'),
+    });
+    header.createSpan({
+      cls: 'style-tuner-property-stat-display',
+      text: getTextInLanguage('properties-view.manage-col-display'),
+    });
+    header.createSpan({
+      cls: 'style-tuner-property-stat-count',
+      text: getTextInLanguage('properties-view.manage-col-count'),
+    });
+
+    const entries = new Map(
+      this.getEntries().map((entry) => [entry.key.toLowerCase(), entry])
+    );
+    const displayNames = this.getDisplayNames();
+
     for (const option of visible) {
       const row = this.manageListEl.createDiv('style-tuner-properties-stat-row');
-      const icon = row.createSpan('style-tuner-property-stat-icon');
+      row.addClass('is-clickable');
+      row.dataset.key = option.key;
+
+      // 属性列：图标 + 键名；单击跳转搜索该属性，复刻原生「所有属性」面板的
+      // 默认行为——`["key"]` 是属性存在性操作符，命中拥有该键的笔记
+      const keyCell = row.createSpan('style-tuner-property-stat-key');
+      const icon = keyCell.createSpan('style-tuner-property-stat-icon');
       setIcon(icon, propertyKeyIcon(option));
-      row.createSpan({ cls: 'style-tuner-property-stat-name', text: option.key });
+      keyCell.createSpan({ cls: 'style-tuner-property-stat-name', text: option.key });
+      row.addEventListener('click', () => this.openGlobalSearch(`["${option.key}"]`));
+
+      // 译名列：显示**生效值**——标准键条目自带的译名优先，「属性显示名」映射回退
+      //（与文档页签的解析一致，已有译名的键在这里原样继承）；行内编辑写回对应来源
+      const lowerKey = option.key.toLowerCase();
+      const standardEntry = entries.get(lowerKey);
+      const displayCell = row.createSpan('style-tuner-property-stat-display');
+      const displayInput = displayCell.createEl('input', {
+        type: 'text',
+        cls: 'style-tuner-property-stat-input',
+        attr: { spellcheck: 'false' },
+      });
+      displayInput.value = standardEntry?.label?.trim() || displayNames[lowerKey] || '';
+      displayCell.addEventListener('click', (event) => event.stopPropagation());
+      displayInput.addEventListener('focus', () => {
+        this.manageFocusKey = option.key;
+      });
+      displayInput.addEventListener('blur', () => {
+        if (this.manageFocusKey === option.key) this.manageFocusKey = null;
+        // 编辑会话结束：编辑期间被 refreshConfig 跳过的刷新在这里结算——
+        // 有未落盘的改动先立即存，再补一次重画让文档页签的译名同步
+        if (this.displayNameDirty) {
+          this.displayNameDirty = false;
+          if (this.displayNameSaveTimer !== null) {
+            window.clearTimeout(this.displayNameSaveTimer);
+            this.displayNameSaveTimer = null;
+            void this.plugin.saveSettings();
+          }
+          this.scheduleRender(0);
+        }
+      });
+      displayInput.addEventListener('input', (event) => {
+        // 输入法组合中的拼音中间态不写映射：一次重画就会拆散组合。
+        // 注意 Chromium 在 compositionend 之后不会再补发 input 事件，
+        // 提交落地靠下面的 compositionend / change 监听
+        if ((event as InputEvent).isComposing) return;
+        this.setDisplayName(option.key, displayInput.value);
+      });
+      displayInput.addEventListener('compositionend', () => {
+        // 组合提交（中文 / 日文等输入法确认）：此刻 value 已是定稿
+        this.setDisplayName(option.key, displayInput.value);
+      });
+      displayInput.addEventListener('change', () => {
+        // 失焦兜底：把任何漏网的改动（含撤销后的清空）落进映射
+        this.setDisplayName(option.key, displayInput.value);
+      });
+      displayInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing) {
+          event.preventDefault();
+          displayInput.blur();
+        }
+      });
+
       row.createSpan({ cls: 'style-tuner-property-stat-count', text: String(option.count ?? 0) });
     }
+
+    // 焦点保持：列表重画（防抖落盘触发 / 元数据更新）后回到正在编辑的那一行，
+    // 光标停在原输入框末尾——长句修改不会被打断
+    if (focusKey) {
+      const input = this.manageListEl.querySelector<HTMLInputElement>(
+        `.style-tuner-properties-stat-row[data-key="${CSS.escape(focusKey)}"] .style-tuner-property-stat-input`
+      );
+      if (input) {
+        input.focus();
+        const end = input.value.length;
+        input.setSelectionRange(end, end);
+      }
+    }
+  }
+
+  /**
+   * 行内译名编辑：写回**该键生效的那份来源**（内存立即生效，重画不丢字），防抖落盘。
+   *
+   * 标准键写「要插入的键」条目的 `label`（清空则删字段——与表单「留空不写 label」
+   * 一致，避免磁盘出现 `label: ""`）；非标准键写「属性显示名」映射（清空删映射）。
+   * 显示时的解析（条目译名优先、映射回退）与此保持同一优先级。
+   */
+  private setDisplayName(key: string, rawName: string): void {
+    const name = rawName.trim();
+    const lower = key.toLowerCase();
+
+    const ruleConfig = (this.plugin.settings.ruleConfigs['insert-yaml-attributes'] ??= {}) as
+      Record<string, unknown>;
+    const standardEntries = ((ruleConfig['text-to-insert'] ??= []) as YamlAttributeEntry[]);
+    const standardEntry = standardEntries.find((entry) => entry.key.toLowerCase() === lower);
+
+    if (standardEntry) {
+      if (name) standardEntry.label = name;
+      else delete standardEntry.label;
+    } else {
+      const list = ((ruleConfig['property-display-names'] ??= []) as PropertyDisplayNameEntry[]);
+      const existing = list.find((entry) => entry.key.toLowerCase() === lower);
+      if (name) {
+        if (existing) existing.name = name;
+        else list.push({ key, name });
+      } else if (existing) {
+        // 清空 = 删掉这条映射，回退到键名本身
+        list.splice(list.indexOf(existing), 1);
+      }
+    }
+
+    this.displayNameDirty = true;
+    this.scheduleDisplayNameSave();
+  }
+
+  private scheduleDisplayNameSave(): void {
+    if (this.displayNameSaveTimer !== null) window.clearTimeout(this.displayNameSaveTimer);
+    this.displayNameSaveTimer = window.setTimeout(() => {
+      this.displayNameSaveTimer = null;
+      void this.plugin.saveSettings();
+    }, WRITE_DELAY);
   }
 
   /** 标签管理列表：全库标签（frontmatter 与行内都算），按使用笔记数从高到低。 */
@@ -682,15 +878,8 @@ export class PropertiesView extends ItemView {
     };
   }
 
-  /**
-   * 点 `tags` 的标签跳去搜索，复刻 Obsidian 的默认行为。
-   *
-   * 搜索是核心插件（id `global-search`），没有公开 API，按项目约定用能力探测：
-   * 拿不到就只记一条告警，不弹错误、不影响其它功能。
-   */
-  private openTagSearch(tag: string): void {
-    const query = tag.trim().startsWith('#') ? tag.trim() : `#${tag.trim()}`;
-
+  /** 打开核心搜索视图并填入查询词（`global-search` 无公开 API，能力探测 + 告警兜底）。 */
+  private openGlobalSearch(query: string): void {
     const internal = (this.app as unknown as {
       internalPlugins?: {
         getPluginById?: (id: string) => unknown;
@@ -710,7 +899,13 @@ export class PropertiesView extends ItemView {
       return;
     }
 
-    open.call(instance, `tag:${query}`);
+    open.call(instance, query);
+  }
+
+  /** 点标签跳去搜索 `tag:xxx`，复刻 Obsidian 的默认行为。 */
+  private openTagSearch(tag: string): void {
+    const query = tag.trim().startsWith('#') ? tag.trim() : `#${tag.trim()}`;
+    this.openGlobalSearch(`tag:${query}`);
   }
 
   /**

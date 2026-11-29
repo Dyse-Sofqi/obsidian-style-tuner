@@ -1404,7 +1404,7 @@
   margin: 0;
 }
 
-/* 属性管理 / 标签管理：统计列表行（图标 + 名称 + 使用次数） */
+/* 标签管理：统计列表行（标签 + 使用次数），横向 flex */
 .style-tuner-properties-view .style-tuner-properties-stat-row {
   display: flex;
   align-items: center;
@@ -1413,6 +1413,63 @@
   border-radius: var(--radius-s, 4px);
   color: var(--text-normal);
   font-size: var(--font-ui-smaller, 12px);
+}
+
+/* 属性管理：三列表格（属性 / 译名 / 统计），表头与数据行共用同一套列宽；
+   作用域收在 manage-list 里——同类的标签管理列表行是横向 flex，不能被压成三列 */
+/* 统计列用固定宽度:每行若是独立 grid,auto 列宽随内容（「统计」两字 vs 两位数字）
+   变化,1fr 边界会逐行漂移——固定列宽让表头与所有数据行共享同一列轨 */
+.style-tuner-properties-view .style-tuner-properties-manage-list .style-tuner-properties-table-header,
+.style-tuner-properties-view .style-tuner-properties-manage-list .style-tuner-properties-stat-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 3.5em;
+  gap: var(--size-2-2, 4px);
+  align-items: center;
+}
+
+.style-tuner-properties-view .style-tuner-properties-manage-list .style-tuner-properties-table-header {
+  padding: 0 var(--size-2-2, 4px) var(--size-2-1, 2px);
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller, 12px);
+}
+
+/* 属性列：图标 + 键名 */
+.style-tuner-properties-view .style-tuner-property-stat-key {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: var(--size-2-3, 6px);
+}
+
+/* 译名列的行内输入框：平时隐形（透明底无边框），悬停显底色、聚焦显边框 */
+.style-tuner-properties-view .style-tuner-property-stat-display {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.style-tuner-properties-view .style-tuner-property-stat-input {
+  width: 100%;
+  min-width: 0;
+  height: 22px;
+  padding: 0 var(--size-2-1, 2px);
+  border: none;
+  border-radius: var(--radius-s, 4px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller, 12px);
+}
+
+.style-tuner-properties-view .style-tuner-property-stat-input:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+.style-tuner-properties-view .style-tuner-property-stat-input:focus {
+  background-color: var(--background-primary);
+  box-shadow: 0 0 0 1px var(--interactive-accent);
+  color: var(--text-normal);
 }
 
 .style-tuner-properties-view .style-tuner-properties-stat-row:hover {
@@ -1445,6 +1502,7 @@
   flex: 0 0 auto;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 /* 属性管理页签的工具栏：「隐藏使用次数为 0 的属性」复选框 */
@@ -1702,11 +1760,10 @@
 
 /* 胶囊本身复刻核心属性面板里 tags 的样式：圆角、内边距、底色都取主题变量，
    悬停时底色加深一档。整体光标保持默认箭头，只有可点击搜索的 tag 文字（见
-   .pill-label.is-clickable）单独改手型，和旁边的删除符号区分开 */
+   .pill-label.is-clickable）单独改手型；删除手势是右键单击整颗胶囊 */
 .style-tuner-properties-view .style-tuner-property-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--size-2-1, 2px);
   max-width: 100%;
   /* 几何尺寸不取主题变量：
      - 竖向留白固定 1px、min-height 20px：胶囊高度随字号微调，但不会被
@@ -1730,51 +1787,20 @@
   color: var(--tag-color-hover, var(--tag-color, var(--text-accent)));
 }
 
+/* 左右留白都放在 label 上（原先右侧由 × 按钮撑着，按钮移除后必须对称补回，
+   否则文字贴着圆角边）——继续取主题的 tag 变量 */
 .style-tuner-properties-view .style-tuner-property-pill-label {
-  margin-inline-start: var(--tag-padding-x, 0.6em);
+  margin-inline: var(--tag-padding-x, 0.6em);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 /* tags 的标签本体可点击（点它跳去 `tag:xxx` 搜索）：悬停用手型，提示可点。
-   只加在带 onActivate 的 label 上——其它列表属性文字不可点、删除符号是删除，
-   两者都保持默认箭头，这样三种区域靠光标就能区分。 */
+   只加在带 onActivate 的 label 上——其它列表属性文字不可点，保持默认箭头，
+   两种区域靠光标就能区分。 */
 .style-tuner-properties-view .style-tuner-property-pill-label.is-clickable {
   cursor: pointer;
-}
-
-/* 删除按钮：颜色与文字同为 tag 强调色（与原生一致）。
-   注意必须显式给宽高：Obsidian 的全局 `button` 规则带 `height: var(--input-height)`
-   （30px），不覆盖的话这个按钮会把胶囊顶到 32px、看起来像个椭圆。 */
-.style-tuner-properties-view button.style-tuner-property-pill-remove {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  min-height: 0;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-s, 4px);
-  background: transparent;
-  box-shadow: none;
-  margin-inline-end: min(var(--size-2-3, 6px), var(--tag-padding-x, 0.65em));
-  color: var(--tag-color, var(--text-accent));
-  line-height: 1;
-  cursor: default;
-}
-
-.style-tuner-properties-view .style-tuner-property-pill-remove .svg-icon {
-  width: 14px;
-  height: 14px;
-}
-
-.style-tuner-properties-view button.style-tuner-property-pill-remove:hover {
-  background: transparent;
-  box-shadow: none;
-  color: var(--tag-color-hover, var(--tag-color, var(--text-accent)));
 }
 
 .style-tuner-properties-view input.style-tuner-property-pill-input {
@@ -1919,10 +1945,23 @@
   box-shadow: 0 0 0 1px var(--interactive-accent);
 }
 
+/* 列表胶囊拖拽换位：拖动中的胶囊半透明；落点按指针位于胶囊的左半 / 右半，
+   画在左 / 右边缘的竖线（胶囊横向排列，与设置页列表的上下指示线同一语言） */
+.style-tuner-properties-view .style-tuner-property-pill.is-dragging {
+  opacity: 0.4;
+}
+
+.style-tuner-properties-view .style-tuner-property-pill.is-drop-before {
+  box-shadow: inset 2px 0 0 0 var(--interactive-accent);
+}
+
+.style-tuner-properties-view .style-tuner-property-pill.is-drop-after {
+  box-shadow: inset -2px 0 0 0 var(--interactive-accent);
+}
+
 /* Obsidian 全局的 `.svg-icon` 带 `margin-right`，图标放在自己的按钮里会偏一边；
    这里统一清零，让 width/height 之外没有额外偏移 */
 .style-tuner-properties-view .style-tuner-property-icon .svg-icon,
-.style-tuner-properties-view .style-tuner-property-pill-remove .svg-icon,
 .style-tuner-properties-view .style-tuner-property-remove .svg-icon,
 .style-tuner-properties-view .style-tuner-property-add-icon .svg-icon {
   margin: 0;

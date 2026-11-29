@@ -67,6 +67,21 @@ export interface BuildPropertyRowsArgs {
    * 名字）。模型只认这个布尔值，不 import obsidian，单测才好写。
    */
   useLabels?: boolean;
+  /**
+   * 「YAML 键优先级排序」规则里配置的键（可含尾部冒号，内部会规整）。
+   *
+   * 命中的行（标准键 / 文档键统一参与）按列表位次提到最前——文档键由此获得与
+   * 文档物理排序一致的位次（A2 全表生效）；未命中的行保持原有段序（标准键 →
+   * 临时键 → 文档键）不变。
+   */
+  priorityKeys?: readonly string[];
+  /**
+   * 「属性显示名」映射（键名 → 显示名，键名大小写不敏感）。
+   *
+   * 译名的解耦来源：**不必进入「要插入的键」**，文档键 / 临时键也能有显示名。
+   * 标准键条目自带的 `label` 优先（更具体），映射只作回退。
+   */
+  displayNames?: Readonly<Record<string, string>>;
 }
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -161,12 +176,16 @@ export function buildPropertyRows({
   extraKeys = [],
   typeHints,
   useLabels = false,
+  priorityKeys,
+  displayNames,
 }: BuildPropertyRowsArgs): PropertyRow[] {
   const fm = frontmatter ?? {};
   const rows: PropertyRow[] = [];
   const seen = new Set<string>();
 
   const hintFor = (key: string): YamlPropertyType | null => typeHints?.[key] ?? null;
+  const mapName = (key: string): string | undefined =>
+    useLabels ? displayNames?.[key.toLowerCase()] || undefined : undefined;
 
   // 1. 标准属性：按设置里的顺序，文档里没有也占一行
   for (const entry of entries) {
@@ -185,7 +204,7 @@ export function buildPropertyRows({
         entry.type,
         registeredType,
         hintFor(key),
-        label || undefined
+        label || mapName(key)
       )
     );
   }
@@ -197,7 +216,16 @@ export function buildPropertyRows({
 
     const present = Object.prototype.hasOwnProperty.call(fm, key);
     rows.push(
-      makeRow(key, present ? fm[key] : undefined, present, false, null, registeredType, hintFor(key))
+      makeRow(
+        key,
+        present ? fm[key] : undefined,
+        present,
+        false,
+        null,
+        registeredType,
+        hintFor(key),
+        mapName(key)
+      )
     );
   }
 
@@ -205,10 +233,53 @@ export function buildPropertyRows({
   for (const key of Object.keys(fm)) {
     if (seen.has(key) || CACHE_ONLY_KEYS.has(key)) continue;
     seen.add(key);
-    rows.push(makeRow(key, fm[key], true, false, null, registeredType, hintFor(key)));
+    rows.push(
+      makeRow(
+        key,
+        fm[key],
+        true,
+        false,
+        null,
+        registeredType,
+        hintFor(key),
+        mapName(key)
+      )
+    );
   }
 
-  return rows;
+  return applyPriorityOrder(rows, priorityKeys);
+}
+
+/**
+ * 把优先级列表命中的行提到最前（A2 全表生效）。
+ *
+ * - 命中判定大小写不敏感；列表项会规整（去空白、剥尾部冒号——与「YAML 键优先级
+ *   排序」规则自己的用法一致，配置里写 `title:` 也能命中 `title`）；
+ * - 命中的行按**列表位次**排，未命中的行保持原段序（标准键 → 临时键 → 文档键），
+ *   稳定排序不搅动既有相对顺序；
+ * - 同一列表项重复出现取首次；没传优先级列表（或全空）时原样返回。
+ */
+function applyPriorityOrder(
+  rows: PropertyRow[],
+  priorityKeys?: readonly string[]
+): PropertyRow[] {
+  if (!priorityKeys || priorityKeys.length === 0) return rows;
+
+  const rank = new Map<string, number>();
+  let index = 0;
+  for (const raw of priorityKeys) {
+    const key = raw.trim().replace(/:$/, '').toLowerCase();
+    if (key && !rank.has(key)) rank.set(key, index);
+    index += 1;
+  }
+  if (rank.size === 0) return rows;
+
+  const hits = rows.filter((row) => rank.has(row.key.toLowerCase()));
+  if (hits.length === 0) return rows;
+
+  const rest = rows.filter((row) => !rank.has(row.key.toLowerCase()));
+  hits.sort((a, b) => rank.get(a.key.toLowerCase())! - rank.get(b.key.toLowerCase())!);
+  return [...hits, ...rest];
 }
 
 /**

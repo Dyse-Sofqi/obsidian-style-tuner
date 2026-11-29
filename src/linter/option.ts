@@ -308,6 +308,14 @@ export class YamlAttributeOption extends Option {
   }
 }
 
+
+/**
+ * 「属性显示名」列表：键名 → 显示名的映射。
+ *
+ * 与 `YamlAttributeOption`（要插入的键）并列挂在「插入 YAML 属性」的设置页：
+ * 显示名只服务展示（非英文界面下属性页签里代替键名），对文档插入与排序完全
+ * 无感——lint 的 `apply` 不读它。
+ */
 export class MomentFormatOption extends Option {
   public defaultValue: boolean;
 

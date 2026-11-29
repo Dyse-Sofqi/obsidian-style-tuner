@@ -191,11 +191,13 @@ function buildCheckbox(row: PropertyRow, handlers: PropertyRowHandlers): HTMLEle
  * 一枚列表值。
  *
  * `onActivate` 用于 `tags`：Obsidian 里点标签本体是跳去搜索，不是编辑。这类文字
- * 悬停时光标变成手型（`is-clickable`），和旁边的 `×`（删除，始终是默认箭头）
- * 区分开——用户一眼就知道点哪里是搜索、点哪里是删除。其余列表属性没有
- * `onActivate`，文字仍是默认箭头。视觉上不加下划线，靠光标 + 胶囊底色加深提示。
+ * 悬停时光标变成手型（`is-clickable`）；其余列表属性没有 `onActivate`，文字仍是
+ * 默认箭头。视觉上不加下划线，靠光标 + 胶囊底色加深提示。
+ *
+ * **删除 = 右键单击整颗胶囊**（原先的 × 关闭符号已移除）：右键不打断浏览，也
+ * 不会和拖拽换位、标签点击抢同一个手势；`contextmenu` 里阻止默认菜单。
  */
-function pill(text: string, onRemove: () => void, onActivate?: () => void): HTMLElement {
+function pill(text: string, onDelete: () => void, onActivate?: () => void): HTMLElement {
   const el = document.createElement('span');
   el.className = 'style-tuner-property-pill';
 
@@ -212,18 +214,11 @@ function pill(text: string, onRemove: () => void, onActivate?: () => void): HTML
   }
   el.appendChild(label);
 
-  const remove = document.createElement('button');
-  remove.type = 'button';
-  remove.className = 'style-tuner-property-pill-remove';
-  remove.setAttribute('aria-label', getTextInLanguage('properties-view.pill-remove'));
-  // 和核心属性面板一致：删除用图标（lucide-x），尺寸跟 --icon-xs 走，而不是一个字号很小的字符
-  setIcon(remove, 'lucide-x');
-  remove.addEventListener('click', (event) => {
+  el.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    onRemove();
+    onDelete();
   });
-  el.appendChild(remove);
 
   return el;
 }
@@ -256,6 +251,68 @@ function buildListEditor(row: PropertyRow, handlers: PropertyRowHandlers): HTMLE
   const isTagList = row.key.trim().toLowerCase() === 'tags';
   // 用退格选中的那一枚（-1 表示没有选中），对应原生多值属性的行为
   let selectedIndex = -1;
+  // 拖拽换位的源胶囊下标（仅限本编辑器的胶囊间拖动）；paint() 会在每次变更后
+  // 重建胶囊节点，拖拽期间 items 不会变，paint 时的下标在整次拖拽里稳定
+  let dragSource: number | null = null;
+
+  const clearPillDragState = () => {
+    for (const child of Array.from(pillsEl.children)) {
+      child.removeClass('is-dragging');
+      child.removeClass('is-drop-before');
+      child.removeClass('is-drop-after');
+    }
+  };
+
+  /** 指针落在胶囊的左半还是右半：胶囊横向排列，落点画在左 / 右边缘的竖线。 */
+  const isPointerInRightHalf = (event: DragEvent, el: HTMLElement): boolean => {
+    const rect = el.getBoundingClientRect();
+    return event.clientX > rect.left + rect.width / 2;
+  };
+
+  /** 给一枚胶囊接上拖拽换位（splice 语义与设置页列表一致：先删源，再按移除后的下标插入）。 */
+  const wirePillDrag = (pillEl: HTMLElement, index: number): void => {
+    pillEl.setAttribute('draggable', 'true');
+    pillEl.addEventListener('dragstart', (event: DragEvent) => {
+      dragSource = index;
+      clearSelection();
+      pillEl.addClass('is-dragging');
+      event.dataTransfer?.setData('text/plain', String(index));
+      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+    });
+    pillEl.addEventListener('dragend', () => {
+      dragSource = null;
+      clearPillDragState();
+    });
+    pillEl.addEventListener('dragover', (event: DragEvent) => {
+      if (dragSource === null) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      const after = isPointerInRightHalf(event, pillEl);
+      pillEl.toggleClass('is-drop-after', after);
+      pillEl.toggleClass('is-drop-before', !after);
+    });
+    pillEl.addEventListener('dragleave', (event: DragEvent) => {
+      // 在胶囊内的子元素之间移动也会触发 dragleave，relatedTarget 仍在胶囊内时忽略
+      if (pillEl.contains(event.relatedTarget as Node | null)) return;
+      pillEl.removeClass('is-drop-before');
+      pillEl.removeClass('is-drop-after');
+    });
+    pillEl.addEventListener('drop', (event: DragEvent) => {
+      event.preventDefault();
+      const source = dragSource;
+      if (source === null) return;
+      const insertBefore = isPointerInRightHalf(event, pillEl) ? index + 1 : index;
+      const newIndex = insertBefore > source ? insertBefore - 1 : insertBefore;
+      dragSource = null;
+      clearPillDragState();
+      if (newIndex === source) return;
+      const [moved] = items.splice(source, 1);
+      items.splice(newIndex, 0, moved);
+      selectedIndex = -1;
+      paint();
+      commit();
+    });
+  };
 
   const commit = () => {
     handlers.onValueChange(row.key, items.length > 0 ? [...items] : null, true);
@@ -273,6 +330,7 @@ function buildListEditor(row: PropertyRow, handlers: PropertyRowHandlers): HTMLE
     const nodes = items.map((item, index) => {
       return pill(
         item,
+        // 右键单击胶囊 = 删除该值
         () => {
           items = items.filter((_, i) => i !== index);
           selectedIndex = -1;
@@ -287,6 +345,7 @@ function buildListEditor(row: PropertyRow, handlers: PropertyRowHandlers): HTMLE
     nodes.forEach((el, index) => {
       if (index === selectedIndex) el.classList.add('is-selected');
       pillsEl.appendChild(el);
+      wirePillDrag(el, index);
     });
 
     pillsEl.toggleClass('is-empty', items.length === 0);
@@ -318,6 +377,8 @@ function buildListEditor(row: PropertyRow, handlers: PropertyRowHandlers): HTMLE
 
   input.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
+      // 输入法组合中的 Enter 是「确认拼音」，不是添加
+      if (event.isComposing) return;
       event.preventDefault();
       addItem(input.value);
       return;
