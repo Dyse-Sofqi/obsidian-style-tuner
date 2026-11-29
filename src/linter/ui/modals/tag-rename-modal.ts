@@ -112,3 +112,60 @@ export class TagRenameModal extends Modal {
     this.onRename(newTag, includeSubtree);
   }
 }
+
+/**
+ * 删除标签的确认弹窗（删除是破坏性操作，参考 Tag Wrangler 的确认流程）。
+ *
+ * 影响面（受影响笔记数）随「含子标签」复选框实时刷新——计数由调用方按口径
+ * 提供；确认按钮用 `mod-warning` 警示色而不是强调色，与「删除」的分量匹配。
+ */
+export class TagDeleteConfirmModal extends Modal {
+  constructor(
+    app: App,
+    private readonly tag: string,
+    private readonly getNoteCount: (includeSubtree: boolean) => number,
+    private readonly onDelete: (includeSubtree: boolean) => void
+  ) {
+    super(app);
+  }
+
+  onOpen(): void {
+    this.contentEl.createEl('h3', {
+      text: getTextInLanguage('properties-view.tag-delete-title'),
+      cls: 'style-tuner-linter-modal-heading',
+    });
+
+    const hint = this.contentEl.createEl('p', { cls: 'style-tuner-tag-rename-hint' });
+    const updateHint = (includeSubtree: boolean): void => {
+      hint.setText(
+        getTextInLanguage('properties-view.tag-delete-hint')
+          .replace('{TAG}', `#${this.tag}`)
+          .replace('{COUNT}', String(this.getNoteCount(includeSubtree)))
+      );
+    };
+    updateHint(false);
+
+    const option = this.contentEl.createEl('label', { cls: 'style-tuner-tag-rename-option' });
+    const subtree = option.createEl('input', { type: 'checkbox' });
+    // 删除是破坏性操作，默认只删本名（保守）；要连后代一起删由用户显式勾选
+    subtree.checked = false;
+    option.createSpan({ text: getTextInLanguage('properties-view.tag-delete-subtree') });
+    subtree.addEventListener('change', () => updateHint(subtree.checked));
+
+    this.contentEl.createDiv('modal-button-container', (buttonsEl) => {
+      buttonsEl
+        .createEl('button', { text: getTextInLanguage('cancel-button-text') })
+        .addEventListener('click', () => this.close());
+
+      const submit = buttonsEl.createEl('button', {
+        attr: { type: 'submit' },
+        cls: 'mod-warning',
+        text: getTextInLanguage('properties-view.tag-delete-confirm'),
+      });
+      submit.addEventListener('click', () => {
+        this.close();
+        this.onDelete(subtree.checked);
+      });
+    });
+  }
+}

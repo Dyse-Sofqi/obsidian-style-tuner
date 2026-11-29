@@ -135,6 +135,15 @@ export default {
     'tag-rename-failed': '{COUNT} 篇笔记重命名失败，详情见控制台。',
     'tag-rename-confirm': '重命名',
     'tag-rename-done': '已将 {COUNT} 篇笔记中的标签重命名为 #{TAG}。',
+    'tag-menu-rename': "重命名",
+    'tag-menu-delete': "删除",
+    'tag-delete-title': "删除标签",
+    'tag-delete-subtree': "同时删除子标签（#a/x 一并移除）",
+    'tag-delete-hint': "将把 #{TAG} 从 {COUNT} 篇笔记中移除（frontmatter 与正文行内）。",
+    'tag-delete-confirm': "删除",
+    'tag-delete-progress': "删除标签：已处理 {DONE}/{TOTAL}…",
+    'tag-delete-done': "已从 {COUNT} 篇笔记中移除 #{TAG}。",
+    'tag-delete-failed': "{COUNT} 篇笔记删除失败，详情见控制台。",
   },
 
   'notice-text': {

@@ -20,6 +20,11 @@
  * 归一。调用方（弹窗 / `renameVaultTag`）只在**完全同名**时短路。
  */
 
+/** 标签是否命中：精确相等，或子树模式下带 `old/` 前缀（大小写不敏感）。 */
+export function tagMatches(lower: string, oldLower: string, includeSubtree: boolean): boolean {
+  return lower === oldLower || (includeSubtree && lower.startsWith(`${oldLower}/`));
+}
+
 /** 文本替换的一份编辑：原文的 [start, end) 区间换成 text。 */
 export interface TextEdit {
   start: number;
@@ -125,6 +130,48 @@ export function renameTagInFrontmatterValue(
       return part;
     });
     return changed ? next.join(', ') : value;
+  }
+
+  return value;
+}
+
+/**
+ * 从 frontmatter 的 `tags` / `tag` 值里**移除**命中的标签项（数组 / 逗号串两种形态）。
+ *
+ * 返回 `null` 表示整条键已经没有残留值（数组清空 / 逗号串清空）——调用方应把
+ * 键一并删掉，不留 `tags: []` 这种空键；返回原引用表示没有命中（不做无谓写盘）。
+ * 命中判定同 `rewriteTagItem`：大小写不敏感、忽略前导 `#`，子树模式下
+ * `old/…` 前缀的后代一并移除。
+ */
+export function removeTagFromFrontmatterValue(
+  value: unknown,
+  oldLower: string,
+  includeSubtree: boolean
+): unknown | null {
+  if (Array.isArray(value)) {
+    let removed = false;
+    const next = value.filter((item) => {
+      if (typeof item !== 'string') return true;
+      const lower = item.trim().replace(/^#+/, '').toLowerCase();
+      if (tagMatches(lower, oldLower, includeSubtree)) {
+        removed = true;
+        return false;
+      }
+      return true;
+    });
+    if (!removed) return value;
+    return next.length > 0 ? next : null;
+  }
+
+  if (typeof value === 'string') {
+    const parts = value.split(',').map((part) => part.trim());
+    const kept = parts.filter((part) => {
+      if (part === '') return false;
+      return !tagMatches(part.replace(/^#+/, '').toLowerCase(), oldLower, includeSubtree);
+    });
+    if (kept.length === parts.length) return value;
+    if (kept.length === 0) return null;
+    return kept.join(', ');
   }
 
   return value;

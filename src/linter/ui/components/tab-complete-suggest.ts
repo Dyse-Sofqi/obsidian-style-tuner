@@ -33,7 +33,7 @@ import { AbstractInputSuggest, App } from 'obsidian';
  * 这个冲突：`isOpen` 不在公开类型定义里。
  */
 export abstract class TabCompleteSuggest<T> extends AbstractInputSuggest<T> {
-  private popupOpen = false;
+  protected popupOpen = false;
 
   constructor(app: App, input: HTMLInputElement) {
     super(app, input);

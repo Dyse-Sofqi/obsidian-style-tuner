@@ -3,15 +3,12 @@ import { rankVaultTags, type VaultTagStat } from './tag-rank';
 import {
   applyTextEdits,
   offsetAtLineCol,
+  removeTagFromFrontmatterValue,
   renameTagInFrontmatterValue,
+  tagMatches,
   type TextEdit,
 } from './tag-rename';
 import { logWarn } from './logger';
-
-/** 标签是否命中：精确相等，或子树模式下带 `old/` 前缀（大小写不敏感）。 */
-function tagMatches(lower: string, oldLower: string, includeSubtree: boolean): boolean {
-  return lower === oldLower || (includeSubtree && lower.startsWith(`${oldLower}/`));
-}
 
 /**
  * 全库标签的索引（按使用笔记数排序）。
@@ -66,7 +63,7 @@ export class VaultTagIndex {
 }
 
 /** 缓存里是否用了某个标签（frontmatter 与行内都算，大小写不敏感，含子树语义）。 */
-function fileUsesTag(cache: CachedMetadata, tagLower: string, includeSubtree: boolean): boolean {
+export function fileUsesTag(cache: CachedMetadata, tagLower: string, includeSubtree: boolean): boolean {
   for (const raw of getAllTags(cache) ?? []) {
     if (tagMatches(raw.replace(/^#+/, '').trim().toLowerCase(), tagLower, includeSubtree)) {
       return true;
@@ -223,4 +220,101 @@ export async function renameVaultTag(
   }
 
   return { done, total: targets.length, failed };
+}
+
+/**
+ * 批量删除一个标签：把所有用到它的笔记里的该标签移除，返回进度汇总。
+ *
+ * 与 `renameVaultTag` 共用同一套定位与两段写（先正文后 frontmatter），差异只在
+ * 两点：
+ *
+ * - **正文**：命中位置替换为空串，且把标签前的**一个空格一并吃掉**
+ *   （`读了一本 #book` → `读了一本`，不留双空格）；
+ * - **frontmatter**：命中的项从 `tags` / `tag` 里移除；若移除后整条键没有残留值
+ *   （数组清空 / 逗号串清空），把键一并删掉——不留 `tags: []` 这种空键。
+ *
+ * 子树语义由 `includeSubtree` 控制（缺省 true，与 Tag Wrangler 的层级行为一致；
+ * 关闭则只删精确命中的本名，`old/…` 后代原样保留）。只按缓存挑出真正用到的笔记；
+ * 单篇失败只记告警并计入 `failed`，不中断批量。
+ */
+export async function deleteVaultTag(
+	app: App,
+	oldTag: string,
+	options: TagRenameOptions = {}
+): Promise<TagRenameProgress> {
+	// includeSubtree 缺省 true：删除的层级语义与 Tag Wrangler 一致（删父连后代）
+	const { includeSubtree = true, onProgress } = options;
+	const oldLower = oldTag.trim().replace(/^#+/, '').toLowerCase();
+	if (!oldLower) return { done: 0, total: 0, failed: 0 };
+
+	const targets: { file: TFile; cache: CachedMetadata }[] = [];
+	for (const file of app.vault.getMarkdownFiles()) {
+		const cache = app.metadataCache.getFileCache(file);
+		if (!cache) continue;
+		if (fileUsesTag(cache, oldLower, includeSubtree)) targets.push({ file, cache });
+	}
+
+	let done = 0;
+	let failed = 0;
+
+	for (const { file, cache } of targets) {
+		let fileFailed = false;
+
+		if (hasInlineTag(cache, oldLower, includeSubtree)) {
+			try {
+				await app.vault.process(file, (content) => {
+					const edits: TextEdit[] = [];
+					for (const cached of cache.tags ?? []) {
+						const body = cached.tag.replace(/^#+/, '');
+						if (!tagMatches(body.toLowerCase(), oldLower, includeSubtree)) continue;
+						const start = offsetAtLineCol(
+							content,
+							cached.position.start.line,
+							cached.position.start.col
+						);
+						if (start === null) continue;
+						const end = offsetAtLineCol(content, cached.position.end.line, cached.position.end.col);
+						if (end === null || end < start) continue;
+						// 吃掉标签前的一个空格：删除后不留双空格
+						const trimmedStart = start > 0 && content[start - 1] === ' ' ? start - 1 : start;
+						edits.push({ start: trimmedStart, end, text: '' });
+					}
+					return applyTextEdits(content, edits);
+				});
+			} catch (error) {
+				fileFailed = true;
+				logWarn(
+					`could not delete inline tags in "${file.path}": ${
+						error instanceof Error ? error.message : String(error)
+					}`
+				);
+			}
+		}
+
+		if (hasFrontmatterTagKey(cache)) {
+			try {
+				await app.fileManager.processFrontMatter(file, (frontmatter) => {
+					for (const key of ['tags', 'tag'] as const) {
+						if (!Object.hasOwn(frontmatter, key)) continue;
+						const next = removeTagFromFrontmatterValue(frontmatter[key], oldLower, includeSubtree);
+						if (next === null) delete frontmatter[key];
+						else if (next !== frontmatter[key]) frontmatter[key] = next;
+					}
+				});
+			} catch (error) {
+				fileFailed = true;
+				logWarn(
+					`could not delete the tag from the frontmatter of "${file.path}": ${
+						error instanceof Error ? error.message : String(error)
+					}`
+				);
+			}
+		}
+
+		done += 1;
+		if (fileFailed) failed += 1;
+		onProgress?.({ done, total: targets.length, failed });
+	}
+
+	return { done, total: targets.length, failed };
 }

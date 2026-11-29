@@ -160,6 +160,15 @@ export default {
     'tag-rename-failed': 'Failed to rename in {COUNT} note(s); see the console for details.',
     'tag-rename-confirm': 'Rename',
     'tag-rename-done': 'Renamed the tag to #{TAG} in {COUNT} note(s).',
+    'tag-menu-rename': "Rename",
+    'tag-menu-delete': "Delete",
+    'tag-delete-title': "Delete tag",
+    'tag-delete-subtree': "Also delete sub-tags (#a/x removed as well)",
+    'tag-delete-hint': "This will remove #{TAG} from {COUNT} note(s), in frontmatter and inline text.",
+    'tag-delete-confirm': "Delete",
+    'tag-delete-progress': "Deleting tag: {DONE}/{TOTAL}…",
+    'tag-delete-done': "Removed #{TAG} from {COUNT} note(s).",
+    'tag-delete-failed': "Failed to delete in {COUNT} note(s); see the console for details.",
   },
 
   'notice-text': {

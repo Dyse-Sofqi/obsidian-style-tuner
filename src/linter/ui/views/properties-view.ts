@@ -1,4 +1,4 @@
-import { ItemView, Notice, TFile, WorkspaceLeaf, getLanguage, setIcon } from 'obsidian';
+import { ItemView, Menu, Notice, TFile, WorkspaceLeaf, getLanguage, setIcon } from 'obsidian';
 import type LinterPlugin from '../../main';
 import { getTextInLanguage, type LanguageStringKey } from '../../lang/helpers';
 import { logWarn } from '../../utils/logger';
@@ -23,9 +23,10 @@ import { createPropertyRow, type PropertyRowHandlers } from '../components/prope
 import { ListValueSuggest } from '../components/list-value-suggest';
 import { PropertyKeySuggest, propertyKeyIcon } from '../components/property-key-suggest';
 import { ListValueIndex } from '../../utils/list-values';
-import { renameVaultTag, VaultTagIndex } from '../../utils/vault-tag-index';
+import { deleteVaultTag, fileUsesTag, renameVaultTag, VaultTagIndex } from '../../utils/vault-tag-index';
 import type { PropertyDisplayNameEntry } from '../../utils/yaml-attributes';
-import { TagRenameModal } from '../modals/tag-rename-modal';
+import { TagPanelSuggest } from '../components/tag-panel-suggest';
+import { TagDeleteConfirmModal, TagRenameModal } from '../modals/tag-rename-modal';
 
 /**
  * 侧边栏「属性」视图。
@@ -383,6 +384,10 @@ export class PropertiesView extends ItemView {
     this.extraKeys = [];
     // 乐观值是「这一篇」的，换文档就作废
     this.clearPendingValues();
+    // 换文档 = 新的编辑上下文：不管此前停在属性管理还是标签管理（都是全库视角，
+    // 与文档无关），切回文档属性，让这篇笔记的属性表立即可见。编辑中的译名改动
+    // 由输入框 blur 的结算逻辑兜底，不会丢
+    this.setActiveTab('document');
     this.render();
   }
 
@@ -784,23 +789,46 @@ export class PropertiesView extends ItemView {
 
       // 单击：跳转搜索该标签（复刻文档属性里点标签的默认行为）
       row.addEventListener('click', () => this.openTagSearch(stat.tag));
-      // 右键：重命名，并批量应用到所有使用该标签的笔记
+      // 右键：菜单提供重命名 / 删除（参考 Tag Wrangler 的标签面板交互）
       row.addEventListener('contextmenu', (event) => {
         event.preventDefault();
-        new TagRenameModal(
-          this.app,
-          stat.tag,
-          stat.count,
-          (tag) => {
-            // 合并提示：目标名已是库里标签时给出它的现存笔记数（大小写不敏感）
-            const lower = tag.toLowerCase();
-            const existing = this.vaultTagIndex
-              .get()
-              .find((candidate) => candidate.tag.toLowerCase() === lower);
-            return existing ? existing.count : null;
-          },
-          (newTag, includeSubtree) => void this.renameTag(stat.tag, newTag, includeSubtree)
-        ).open();
+        const menu = new Menu();
+        menu.addItem((item) =>
+          item
+            .setTitle(getTextInLanguage('properties-view.tag-menu-rename'))
+            .setIcon('lucide-pencil')
+            .onClick(() => {
+              new TagRenameModal(
+                this.app,
+                stat.tag,
+                stat.count,
+                (tag) => {
+                  // 合并提示：目标名已是库里标签时给出它的现存笔记数（大小写不敏感）
+                  const lower = tag.toLowerCase();
+                  const existing = this.vaultTagIndex
+                    .get()
+                    .find((candidate) => candidate.tag.toLowerCase() === lower);
+                  return existing ? existing.count : null;
+                },
+                (newTag, includeSubtree) => void this.renameTag(stat.tag, newTag, includeSubtree)
+              ).open();
+            })
+        );
+        menu.addItem((item) =>
+          item
+            .setTitle(getTextInLanguage('properties-view.tag-menu-delete'))
+            .setIcon('lucide-trash-2')
+            .onClick(() => {
+              // 影响面计数按「含子标签」口径实时查询（确认弹窗内可切换）
+              new TagDeleteConfirmModal(
+                this.app,
+                stat.tag,
+                (includeSubtree) => this.countTagNotes(stat.tag, includeSubtree),
+                (includeSubtree) => void this.deleteTag(stat.tag, includeSubtree)
+              ).open();
+            })
+        );
+        menu.showAtMouseEvent(event);
       });
     }
   }
@@ -847,6 +875,58 @@ export class PropertiesView extends ItemView {
     }
   }
 
+  /** 受影响的笔记数（缓存口径，子树：标签本身或 `tag/…` 后代都算）。 */
+  private countTagNotes(tag: string, includeSubtree = true): number {
+    const lower = tag.toLowerCase();
+    let count = 0;
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      const cache = this.app.metadataCache.getFileCache(file);
+      if (cache && fileUsesTag(cache, lower, includeSubtree)) count += 1;
+    }
+    return count;
+  }
+
+  /** 批量删除标签：进度提示 + 完成/失败汇总，随后刷新索引与列表。 */
+  private async deleteTag(tag: string, includeSubtree: boolean): Promise<void> {
+    let progressNotice: Notice | null = null;
+    const result = await deleteVaultTag(this.app, tag, {
+      includeSubtree,
+      onProgress: ({ done, total }) => {
+        progressNotice ??= new Notice('', 0);
+        progressNotice.setMessage(
+          getTextInLanguage('properties-view.tag-delete-progress')
+            .replace('{DONE}', String(done))
+            .replace('{TOTAL}', String(total))
+        );
+      },
+    });
+    progressNotice?.hide();
+
+    if (result.total === 0) {
+      new Notice(getTextInLanguage('properties-view.tag-rename-none'));
+      return;
+    }
+
+    this.vaultTagIndex.invalidate();
+    this.listValueIndex.invalidate();
+
+    if (this.activeTab === 'tags') this.renderTags();
+
+    const succeeded = result.done - result.failed;
+    if (succeeded > 0) {
+      new Notice(
+        getTextInLanguage('properties-view.tag-delete-done')
+          .replace('{COUNT}', String(succeeded))
+          .replace('{TAG}', tag)
+      );
+    }
+    if (result.failed > 0) {
+      new Notice(
+        getTextInLanguage('properties-view.tag-delete-failed').replace('{COUNT}', String(result.failed))
+      );
+    }
+  }
+
   private rowHandlers(): PropertyRowHandlers {
     return {
       onValueChange: (key, value, immediate) => {
@@ -860,19 +940,26 @@ export class PropertiesView extends ItemView {
       onTypeChange: (key, type) => void this.changeType(key, type),
       onTagClick: (tag) => this.openTagSearch(tag),
       attachValueSuggest: (key, input, getExisting, onPick) => {
-        // `tags` 的候选显示带 `#`（和 Obsidian 的标签观感一致），其它属性原样显示
+        // `tags` 用胶囊面板（数据同源：全库已有值、最近添加优先，排除本行已有值）；
+        // 其它列表属性保持竖排下拉。实例由弹层内部的事件监听持有，无需自己留引用；
+        // 候选为空时两者都不弹容器（各自的 open 覆盖已处理）。
         const isTagKey = key.trim().toLowerCase() === 'tags';
-        // 实例由 `AbstractInputSuggest` 内部的事件监听持有，无需自己留引用。
-        // 弹层的打开/关闭交给它自己：聚焦、输入、点击内部都已绑定；`ListValueSuggest`
-        // 覆盖了 `open()`，候选为空时一律不挂容器（也收起已弹的），所以这里不必
-        // 再补 click 事件——补了反而会重复触发候选计算。
+        if (isTagKey) {
+          new TagPanelSuggest(
+            this.app,
+            input,
+            () => this.listValueIndex.get(key),
+            getExisting,
+            onPick
+          );
+          return;
+        }
         new ListValueSuggest(
           this.app,
           input,
           () => this.listValueIndex.get(key),
           getExisting,
-          onPick,
-          isTagKey ? (value) => `#${value}` : undefined
+          onPick
         );
       },
     };

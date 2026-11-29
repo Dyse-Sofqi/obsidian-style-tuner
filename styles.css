@@ -1361,6 +1361,19 @@
 }
 
 /* 标题区：小标题 + 文件路径，下面一条很淡的分隔线 */
+/* 隐藏纵向滚动轴：轴在 Windows 上占布局宽度，列表变长时出现会让整列内容
+   突然变窄（表格列宽、胶囊全部跳位）。滚动能力保留（滚轮 / 触摸 / 拖动），
+   只是轴不再显示、也不再占宽 */
+.style-tuner-properties-view {
+  scrollbar-width: none;
+}
+
+.style-tuner-properties-view::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
 /* 标签栏：文档属性 / 属性管理 / 标签管理 三个页签 */
 .style-tuner-properties-view .style-tuner-properties-tabs {
   display: flex;
@@ -1937,6 +1950,44 @@
   width: 14px;
   height: 14px;
   margin: 0;
+}
+
+/* tags 输入框的候选面板：竖排下拉换成可换行的胶囊墙——候选多时一眼可见全部，
+   纵向更省空间。容器挂在 body 下（Obsidian 的 suggest 容器），样式不套视图作用域；
+   宽度由组件按输入框宽度写入内联样式。面板自身限高滚动（内部的滚动条是容器级的，
+   不影响外层布局） */
+.style-tuner-tag-panel .suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2-1, 2px);
+  max-height: 220px;
+  padding: var(--size-2-2, 4px);
+}
+
+.style-tuner-tag-panel .suggestion-item {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  min-height: 20px;
+  padding: 1px var(--tag-padding-x, 0.6em);
+  border-radius: 999px;
+  background-color: var(--tag-background, var(--background-modifier-hover));
+  color: var(--tag-color, var(--text-accent));
+  font-size: var(--font-ui-small, 13px);
+  line-height: 1.3;
+  cursor: default;
+}
+
+.style-tuner-tag-panel .suggestion-item:hover {
+  background-color: var(--tag-background-hover, var(--background-modifier-active-hover, var(--background-modifier-hover)));
+  color: var(--tag-color-hover, var(--tag-color, var(--text-accent)));
+}
+
+/* 选中态：强调色底 + 反色文字（chooser 的 is-selected 类） */
+.style-tuner-tag-panel .suggestion-item.is-selected {
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
 }
 
 /* 退格选中的那一枚（复刻原生多值属性：先选中，再按一次才删除） */

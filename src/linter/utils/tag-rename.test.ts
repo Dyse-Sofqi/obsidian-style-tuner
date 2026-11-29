@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { applyTextEdits, offsetAtLineCol, renameTagInFrontmatterValue } from './tag-rename';
+import {
+  applyTextEdits,
+  offsetAtLineCol,
+  removeTagFromFrontmatterValue,
+  renameTagInFrontmatterValue,
+} from './tag-rename';
 
 describe('offsetAtLineCol', () => {
   const content = 'first\nsecond\n#book\nlast';
@@ -105,5 +110,37 @@ describe('renameTagInFrontmatterValue 子树模式', () => {
     expect(renameTagInFrontmatterValue(['book/a/b'], 'book', 'reading', true)).toEqual([
       'reading/a/b',
     ]);
+  });
+});
+
+describe('removeTagFromFrontmatterValue', () => {
+  const old = 'book';
+
+  it('数组：精确命中移除，其余保留', () => {
+    expect(removeTagFromFrontmatterValue(['a', 'Book', 'c'], old, false)).toEqual(['a', 'c']);
+  });
+
+  it('数组：清空后返回 null（调用方删掉整个键，不留 tags: []）', () => {
+    expect(removeTagFromFrontmatterValue(['Book'], old, false)).toBeNull();
+  });
+
+  it('数组：子树模式连后代一并移除；非字符串项保留', () => {
+    expect(removeTagFromFrontmatterValue(['book', 'Book/Old', 'bookish', 42], old, true)).toEqual([
+      'bookish',
+      42,
+    ]);
+    expect(removeTagFromFrontmatterValue(['Book/Old'], old, false)).toEqual(['Book/Old']);
+  });
+
+  it('逗号串：移除命中的部分；整串清空返回 null', () => {
+    expect(removeTagFromFrontmatterValue('a, Book, c', old, false)).toBe('a, c');
+    expect(removeTagFromFrontmatterValue('Book', old, false)).toBeNull();
+    expect(removeTagFromFrontmatterValue('a, Book/Old', old, true)).toBe('a');
+  });
+
+  it('没命中原样返回同一个引用（避免无谓写盘）', () => {
+    const array = ['novel'];
+    expect(removeTagFromFrontmatterValue(array, old, false)).toBe(array);
+    expect(removeTagFromFrontmatterValue('novel', old, false)).toBe('novel');
   });
 });
