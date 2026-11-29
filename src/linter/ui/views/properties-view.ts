@@ -1,8 +1,13 @@
-import { ItemView, TFile, WorkspaceLeaf, getLanguage, setIcon } from 'obsidian';
+import { ItemView, Notice, TFile, WorkspaceLeaf, getLanguage, setIcon } from 'obsidian';
 import type LinterPlugin from '../../main';
-import { getTextInLanguage } from '../../lang/helpers';
+import { getTextInLanguage, type LanguageStringKey } from '../../lang/helpers';
 import { logWarn } from '../../utils/logger';
-import { assignPropertyType, readPropertyType } from '../../utils/property-types';
+import { assignPropertyType, allVaultPropertyKeys, readPropertyType } from '../../utils/property-types';
+import {
+  rankPropertyKeyOptions,
+  resolvePropertyKeyCase,
+  type PropertyKeyOption,
+} from '../../utils/property-key-options';
 import {
   applyPendingValues,
   buildPropertyRows,
@@ -16,7 +21,10 @@ import {
 import { normalizeYamlAttributeEntries, type YamlAttributeEntry } from '../../utils/yaml-attributes';
 import { createPropertyRow, type PropertyRowHandlers } from '../components/property-row';
 import { ListValueSuggest } from '../components/list-value-suggest';
+import { PropertyKeySuggest, propertyKeyIcon } from '../components/property-key-suggest';
 import { ListValueIndex } from '../../utils/list-values';
+import { renameVaultTag, VaultTagIndex } from '../../utils/vault-tag-index';
+import { TagRenameModal } from '../modals/tag-rename-modal';
 
 /**
  * 侧边栏「属性」视图。
@@ -39,6 +47,20 @@ import { ListValueIndex } from '../../utils/list-values';
  */
 
 export const propertiesViewType = 'style-tuner-properties';
+
+/** 属性标签页里的页签：文档属性 / 属性管理 / 标签管理。 */
+export type PropertiesViewTab = 'document' | 'manage' | 'tags';
+
+/** 页签定义：图标与文案。第一个是打开视图时的默认页签。 */
+const VIEW_TABS: readonly {
+  id: PropertiesViewTab;
+  icon: string;
+  labelKey: LanguageStringKey;
+}[] = [
+  { id: 'document', icon: 'lucide-info', labelKey: 'properties-view.tab-document' },
+  { id: 'manage', icon: 'lucide-archive', labelKey: 'properties-view.tab-manage' },
+  { id: 'tags', icon: 'lucide-tags', labelKey: 'properties-view.tab-tags' },
+];
 
 /** 值改动后的落盘延迟：连续敲字时只写最后一次。 */
 const WRITE_DELAY = 400;
@@ -65,12 +87,37 @@ export class PropertiesView extends ItemView {
   private fileEl: HTMLElement | null = null;
   private emptyEl: HTMLElement | null = null;
   private addInputEl: HTMLInputElement | null = null;
+  /** 底部「添加属性」的候选弹层；Enter 分流时要用它的开合状态。 */
+  private addKeySuggest: PropertyKeySuggest | null = null;
+
+  /** 当前页签（会话内记忆，不落盘；打开视图时停在文档属性）。 */
+  private activeTab: PropertiesViewTab = 'document';
+  /** 属性管理页签：是否隐藏使用次数为 0 的键（默认勾选，会话内记忆）。 */
+  private hideZeroCount = true;
+
+  private tabButtons = new Map<PropertiesViewTab, HTMLElement>();
+  private tabPanes = new Map<PropertiesViewTab, HTMLElement>();
+  private manageListEl: HTMLElement | null = null;
+  private tagsListEl: HTMLElement | null = null;
+
+  /**
+   * 全库标签索引（按使用笔记数排序），元数据一变就失效。
+   *
+   * 延迟创建的理由同列表值索引：`this.app` 要等 `View` 挂载完成才可靠。
+   */
+  private tagsIndex: VaultTagIndex | null = null;
+
+  private get vaultTagIndex(): VaultTagIndex {
+    this.tagsIndex ??= new VaultTagIndex(this.app);
+    return this.tagsIndex;
+  }
 
   private currentFile: TFile | null = null;
   private extraKeys: string[] = [];
 
   private writeTimers = new Map<string, number>();
   private renderTimer: number | null = null;
+  private statRenderTimer: number | null = null;
   private suppressUntil = 0;
   private needsRefresh = false;
 
@@ -98,8 +145,8 @@ export class PropertiesView extends ItemView {
     super(leaf);
     this.plugin = plugin;
     this.navigation = false;
-    // 与命令面板里「打开属性视图」用同一个图标：lucide `tags`
-    this.icon = 'tags';
+    // 与命令面板里「打开属性视图」用同一个图标：lucide `info`
+    this.icon = 'lucide-info';
   }
 
   getViewType(): string {
@@ -114,31 +161,10 @@ export class PropertiesView extends ItemView {
     this.contentEl.empty();
     this.contentEl.addClass('style-tuner-properties-view');
 
-    const header = this.contentEl.createDiv('style-tuner-properties-header');
-    header.createDiv({
-      cls: 'style-tuner-properties-title',
-      text: getTextInLanguage('properties-view.title'),
-    });
-    this.fileEl = header.createDiv('style-tuner-properties-file');
-
-    this.emptyEl = this.contentEl.createDiv('style-tuner-properties-empty');
-    this.emptyEl.hide();
-
-    this.rowsEl = this.contentEl.createDiv('style-tuner-properties-rows');
-
-    const addRow = this.contentEl.createDiv('style-tuner-property-add');
-    const addIcon = addRow.createSpan('style-tuner-property-add-icon');
-    setIcon(addIcon, 'plus');
-    this.addInputEl = addRow.createEl('input', {
-      type: 'text',
-      cls: 'style-tuner-property-add-input',
-      attr: { placeholder: getTextInLanguage('properties-view.add-placeholder'), spellcheck: 'false' },
-    });
-    this.addInputEl.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
-      event.preventDefault();
-      this.addProperty(this.addInputEl?.value ?? '');
-    });
+    this.buildTabBar();
+    this.buildDocumentPane();
+    this.buildManagePane();
+    this.buildTagsPane();
 
     // 焦点离开视图时补一次延迟的重画（打字期间被抑制的刷新在这里生效）
     this.contentEl.addEventListener('focusout', () => {
@@ -152,7 +178,110 @@ export class PropertiesView extends ItemView {
 
     this.registerViewEvents();
     this.syncFile();
+    this.setActiveTab('document');
     this.render();
+  }
+
+  /** 标签栏：三个页签（文档属性 / 属性管理 / 标签管理）。 */
+  private buildTabBar(): void {
+    const bar = this.contentEl.createDiv('style-tuner-properties-tabs');
+    for (const tab of VIEW_TABS) {
+      const button = bar.createDiv('style-tuner-properties-tab');
+      button.dataset.tab = tab.id;
+      const icon = button.createSpan('style-tuner-properties-tab-icon');
+      setIcon(icon, tab.icon);
+      button.createSpan({
+        cls: 'style-tuner-properties-tab-label',
+        text: getTextInLanguage(tab.labelKey),
+      });
+      button.addEventListener('click', () => this.setActiveTab(tab.id));
+      this.tabButtons.set(tab.id, button);
+    }
+  }
+
+  /**
+   * 页签一「文档属性」：原有的整张属性表（跟随当前笔记）。
+   *
+   * 页眉只留文件路径——视图名与页签名都由标签栏承担，不再重复一个大标题。
+   */
+  private buildDocumentPane(): void {
+    const pane = this.contentEl.createDiv('style-tuner-properties-pane');
+    this.tabPanes.set('document', pane);
+
+    const header = pane.createDiv('style-tuner-properties-header');
+    this.fileEl = header.createDiv('style-tuner-properties-file');
+
+    this.emptyEl = pane.createDiv('style-tuner-properties-empty');
+    this.emptyEl.hide();
+
+    this.rowsEl = pane.createDiv('style-tuner-properties-rows');
+
+    const addRow = pane.createDiv('style-tuner-property-add');
+    const addIcon = addRow.createSpan('style-tuner-property-add-icon');
+    setIcon(addIcon, 'plus');
+    this.addInputEl = addRow.createEl('input', {
+      type: 'text',
+      cls: 'style-tuner-property-add-input',
+      attr: { placeholder: getTextInLanguage('properties-view.add-placeholder'), spellcheck: 'false' },
+    });
+    this.addInputEl.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      // 回车永远确认输入框原文（Tab 才补全候选，见 TabCompleteSuggest）。弹层
+      // 开着时基类已在捕获阶段确认过一次并清空输入框，这里拿到空串自然空转；
+      // 弹层没开时这里才是真正干活的那次
+      event.preventDefault();
+      this.addProperty(this.addInputEl?.value ?? '');
+    });
+
+    // 候选弹层：点进输入框列出库内其它笔记用过的属性键，键入时过滤；
+    // 实例由 `AbstractInputSuggest` 内部的事件监听持有，无需自己留引用之外的挂载
+    this.addKeySuggest = new PropertyKeySuggest(
+      this.app,
+      this.addInputEl,
+      () => this.propertyKeyOptions(),
+      (key) => this.addProperty(key)
+    );
+  }
+
+  /** 页签二「属性管理」：全库属性清单 + 「隐藏使用次数为 0」开关。 */
+  private buildManagePane(): void {
+    const pane = this.contentEl.createDiv('style-tuner-properties-pane');
+    this.tabPanes.set('manage', pane);
+
+    const toolbar = pane.createDiv('style-tuner-properties-manage-toolbar');
+    const toggle = toolbar.createEl('label', { cls: 'style-tuner-properties-manage-toggle' });
+    const checkbox = toggle.createEl('input', { type: 'checkbox' });
+    checkbox.checked = this.hideZeroCount;
+    checkbox.addEventListener('change', () => {
+      this.hideZeroCount = checkbox.checked;
+      this.renderManage();
+    });
+    toggle.createSpan({ text: getTextInLanguage('properties-view.manage-hide-zero') });
+
+    this.manageListEl = pane.createDiv('style-tuner-properties-stat-list');
+  }
+
+  /** 页签三「标签管理」：全库标签清单。 */
+  private buildTagsPane(): void {
+    const pane = this.contentEl.createDiv('style-tuner-properties-pane');
+    this.tabPanes.set('tags', pane);
+    this.tagsListEl = pane.createDiv('style-tuner-properties-stat-list');
+  }
+
+  /** 切换页签：换高亮与可见面板，并刷新目标面板的列表。 */
+  private setActiveTab(tab: PropertiesViewTab): void {
+    this.activeTab = tab;
+
+    for (const [id, button] of this.tabButtons) {
+      button.toggleClass('is-active', id === tab);
+    }
+    for (const [id, pane] of this.tabPanes) {
+      if (id === tab) pane.show();
+      else pane.hide();
+    }
+
+    if (tab === 'manage') this.renderManage();
+    else if (tab === 'tags') this.renderTags();
   }
 
   async onClose(): Promise<void> {
@@ -160,6 +289,8 @@ export class PropertiesView extends ItemView {
     this.writeTimers.clear();
     if (this.renderTimer !== null) window.clearTimeout(this.renderTimer);
     this.renderTimer = null;
+    if (this.statRenderTimer !== null) window.clearTimeout(this.statRenderTimer);
+    this.statRenderTimer = null;
   }
 
   /** 设置里改了「要插入的键」之后由 linter 调用。 */
@@ -172,8 +303,15 @@ export class PropertiesView extends ItemView {
     this.registerEvent(this.app.workspace.on('file-open', () => this.syncFile()));
     this.registerEvent(
       this.app.metadataCache.on('changed', (file) => {
-        // 任何一篇笔记变了都可能带来新的列表值 → 候选索引整体作废（下次取时重建）
+        // 任何一篇笔记变了都可能带来新的列表值 / 标签 / 属性使用数
+        // → 三个候选索引整体作废（下次取时重建）
         this.listValueIndex.invalidate();
+        this.vaultTagIndex.invalidate();
+
+        // 统计列表跟着任何笔记的缓存更新收敛（见 scheduleStatRender 的说明）
+        if (this.activeTab === 'manage' || this.activeTab === 'tags') {
+          this.scheduleStatRender();
+        }
 
         if (file !== this.currentFile) return;
         // 缓存跟上自己写下去的值后就撤掉那份乐观值；即使这次 changed 落在抑制
@@ -189,10 +327,20 @@ export class PropertiesView extends ItemView {
       })
     );
 
-    // 删文件 / 改名会让候选里的值消失或出现，同样作废。
+    // 删文件 / 改名会让候选里的值、标签、属性使用数变化，同样作废。
     // 这两类事件在 `vault` 上（`metadataCache` 的类型定义里没有 rename）。
-    this.registerEvent(this.app.vault.on('delete', () => this.listValueIndex.invalidate()));
-    this.registerEvent(this.app.vault.on('rename', () => this.listValueIndex.invalidate()));
+    this.registerEvent(
+      this.app.vault.on('delete', () => {
+        this.listValueIndex.invalidate();
+        this.vaultTagIndex.invalidate();
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on('rename', () => {
+        this.listValueIndex.invalidate();
+        this.vaultTagIndex.invalidate();
+      })
+    );
   }
 
   /**
@@ -290,6 +438,24 @@ export class PropertiesView extends ItemView {
     }, delay);
   }
 
+  /**
+   * 统计列表（属性管理 / 标签管理）的防抖重画。
+   *
+   * 它们是纯文本，重画不抢焦点——所以**任何**笔记的缓存更新都值得跟一眼，不像
+   * 文档页签那样只关心当前文件。关键场景：批量重命名后各文件的缓存逐个异步跟上，
+   * 每次更新作废索引 + 安排一次重画，显示随事件流收敛到最终状态；批量刚结束时的
+   * 立即重画反而会展示「一半新一半旧」的混合缓存（改十个标签显示 9 + 1 的残留
+   * 就是它），靠这条链路自然修正。
+   */
+  private scheduleStatRender(): void {
+    if (this.statRenderTimer !== null) window.clearTimeout(this.statRenderTimer);
+    this.statRenderTimer = window.setTimeout(() => {
+      this.statRenderTimer = null;
+      if (this.activeTab === 'manage') this.renderManage();
+      else if (this.activeTab === 'tags') this.renderTags();
+    }, RENDER_DELAY);
+  }
+
   private getEntries(): YamlAttributeEntry[] {
     const config = this.plugin.settings?.ruleConfigs?.['insert-yaml-attributes'] as
       | { 'text-to-insert'?: unknown }
@@ -325,35 +491,163 @@ export class PropertiesView extends ItemView {
     if (!file) {
       this.emptyEl.setText(getTextInLanguage('properties-view.empty'));
       this.emptyEl.show();
+    } else {
+      // 「YAML 时间戳」规则配置的 created / modified：类型与读写格式都以它为准
+      const timestamps = readTimestampKeys(this.plugin.settings);
+      const typeHints: Record<string, PropertyRow['type']> = {};
+      for (const info of timestamps.values()) {
+        typeHints[info.key] = timestampTypeFor(info.format);
+      }
+
+      const rows = buildPropertyRows({
+        frontmatter: this.readFrontmatter(file),
+        entries: this.getEntries(),
+        registeredType: (key) => readPropertyType(this.app, key),
+        extraKeys: this.extraKeys,
+        typeHints,
+        // 英文界面不翻译：键名本身就是英文，译名只会多一层隔阂。
+        // 语言在会话内不会变，所以每次渲染现算一次即可。
+        useLabels: !isEnglishUi(),
+      });
+
+      if (rows.length === 0) {
+        this.emptyEl.setText(getTextInLanguage('properties-view.no-properties'));
+        this.emptyEl.show();
+      }
+
+      const handlers = this.rowHandlers();
+      for (const row of rows) {
+        this.rowsEl.appendChild(createPropertyRow(row, handlers, timestamps.get(row.key)));
+      }
+    }
+
+    // 非文档页签的列表跟着元数据走：只在可见时刷新（切页签时会各自重画），
+    // 藏在后台的不必白算
+    if (this.activeTab === 'manage') this.renderManage();
+    else if (this.activeTab === 'tags') this.renderTags();
+  }
+
+  /**
+   * 属性管理列表：全库出现过的属性键，按使用笔记数从高到低。
+   *
+   * 数据与「添加属性」的下拉候选同源（`allVaultPropertyKeys`），但**不做任何
+   * 排除**——这里是全库清单，当前笔记有没有、是不是标准键都照列。使用次数为 0
+   * 的键来自 types.json 里登记过、还没被任何笔记用到的条目，用复选框按需隐藏。
+   */
+  private renderManage(): void {
+    if (!this.manageListEl) return;
+    this.manageListEl.empty();
+
+    const options = rankPropertyKeyOptions(
+      allVaultPropertyKeys(this.app).map((info) => ({
+        key: info.key,
+        type: readPropertyType(this.app, info.key),
+        count: info.count,
+      }))
+    );
+    const visible = this.hideZeroCount ? options.filter((option) => option.count !== 0) : options;
+
+    if (visible.length === 0) {
+      this.manageListEl.createDiv({
+        cls: 'style-tuner-properties-stat-empty',
+        text: getTextInLanguage('properties-view.manage-empty'),
+      });
       return;
     }
 
-    // 「YAML 时间戳」规则配置的 created / modified：类型与读写格式都以它为准
-    const timestamps = readTimestampKeys(this.plugin.settings);
-    const typeHints: Record<string, PropertyRow['type']> = {};
-    for (const info of timestamps.values()) {
-      typeHints[info.key] = timestampTypeFor(info.format);
+    for (const option of visible) {
+      const row = this.manageListEl.createDiv('style-tuner-properties-stat-row');
+      const icon = row.createSpan('style-tuner-property-stat-icon');
+      setIcon(icon, propertyKeyIcon(option));
+      row.createSpan({ cls: 'style-tuner-property-stat-name', text: option.key });
+      row.createSpan({ cls: 'style-tuner-property-stat-count', text: String(option.count ?? 0) });
+    }
+  }
+
+  /** 标签管理列表：全库标签（frontmatter 与行内都算），按使用笔记数从高到低。 */
+  private renderTags(): void {
+    if (!this.tagsListEl) return;
+    this.tagsListEl.empty();
+
+    const stats = this.vaultTagIndex.get();
+
+    if (stats.length === 0) {
+      this.tagsListEl.createDiv({
+        cls: 'style-tuner-properties-stat-empty',
+        text: getTextInLanguage('properties-view.tags-empty'),
+      });
+      return;
     }
 
-    const rows = buildPropertyRows({
-      frontmatter: this.readFrontmatter(file),
-      entries: this.getEntries(),
-      registeredType: (key) => readPropertyType(this.app, key),
-      extraKeys: this.extraKeys,
-      typeHints,
-      // 英文界面不翻译：键名本身就是英文，译名只会多一层隔阂。
-      // 语言在会话内不会变，所以每次渲染现算一次即可。
-      useLabels: !isEnglishUi(),
+    for (const stat of stats) {
+      const row = this.tagsListEl.createDiv('style-tuner-properties-stat-row');
+      row.addClass('is-clickable');
+      // 带 `#` 展示，与 Obsidian 标签面板的观感一致
+      row.createSpan({ cls: 'style-tuner-property-stat-name', text: `#${stat.tag}` });
+      row.createSpan({ cls: 'style-tuner-property-stat-count', text: String(stat.count) });
+
+      // 单击：跳转搜索该标签（复刻文档属性里点标签的默认行为）
+      row.addEventListener('click', () => this.openTagSearch(stat.tag));
+      // 右键：重命名，并批量应用到所有使用该标签的笔记
+      row.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        new TagRenameModal(
+          this.app,
+          stat.tag,
+          stat.count,
+          (tag) => {
+            // 合并提示：目标名已是库里标签时给出它的现存笔记数（大小写不敏感）
+            const lower = tag.toLowerCase();
+            const existing = this.vaultTagIndex
+              .get()
+              .find((candidate) => candidate.tag.toLowerCase() === lower);
+            return existing ? existing.count : null;
+          },
+          (newTag, includeSubtree) => void this.renameTag(stat.tag, newTag, includeSubtree)
+        ).open();
+      });
+    }
+  }
+
+  /** 批量重命名标签：进度提示 + 完成/失败汇总，随后刷新索引与列表。 */
+  private async renameTag(oldTag: string, newTag: string, includeSubtree: boolean): Promise<void> {
+    let progressNotice: Notice | null = null;
+    const result = await renameVaultTag(this.app, oldTag, newTag, {
+      includeSubtree,
+      onProgress: ({ done, total }) => {
+        progressNotice ??= new Notice('', 0);
+        progressNotice.setMessage(
+          getTextInLanguage('properties-view.tag-rename-progress')
+            .replace('{DONE}', String(done))
+            .replace('{TOTAL}', String(total))
+        );
+      },
     });
+    progressNotice?.hide();
 
-    if (rows.length === 0) {
-      this.emptyEl.setText(getTextInLanguage('properties-view.no-properties'));
-      this.emptyEl.show();
+    if (result.total === 0) {
+      new Notice(getTextInLanguage('properties-view.tag-rename-none'));
+      return;
     }
 
-    const handlers = this.rowHandlers();
-    for (const row of rows) {
-      this.rowsEl.appendChild(createPropertyRow(row, handlers, timestamps.get(row.key)));
+    // 批量写盘会触发一串 changed 逐个作废索引，统计列表靠 scheduleStatRender
+    // 随事件流收敛到最终状态——这里不做立即重画：此刻缓存还是「一半新一半旧」，
+    // 画出来反而是错的中间态
+    this.vaultTagIndex.invalidate();
+    this.listValueIndex.invalidate();
+
+    const succeeded = result.done - result.failed;
+    if (succeeded > 0) {
+      new Notice(
+        getTextInLanguage('properties-view.tag-rename-done')
+          .replace('{COUNT}', String(succeeded))
+          .replace('{TAG}', newTag)
+      );
+    }
+    if (result.failed > 0) {
+      new Notice(
+        getTextInLanguage('properties-view.tag-rename-failed').replace('{COUNT}', String(result.failed))
+      );
     }
   }
 
@@ -419,9 +713,41 @@ export class PropertiesView extends ItemView {
     open.call(instance, `tag:${query}`);
   }
 
+  /**
+   * 「添加属性」的候选键：库内其它笔记用过的键。
+   *
+   * 两类键不进候选——当前笔记已有的（那一行本来就在表上），和设置里「要插入的
+   * 键」的标准键（它们在任何笔记里都常驻一行，不属于「要添加」的范围）。
+   *
+   * 每次现算：`getAllPropertyInfos` 是内存里的聚合，取一次只是几次查表，不值得
+   * 为它再养一套缓存与失效逻辑。
+   */
+  private propertyKeyOptions(): PropertyKeyOption[] {
+    const standard = new Set(this.getEntries().map((entry) => entry.key.toLowerCase()));
+    const frontmatter = this.currentFile ? this.readFrontmatter(this.currentFile) : null;
+    const present = new Set(Object.keys(frontmatter ?? {}).map((key) => key.toLowerCase()));
+
+    const vault: PropertyKeyOption[] = [];
+    for (const info of allVaultPropertyKeys(this.app)) {
+      const lower = info.key.toLowerCase();
+      if (standard.has(lower) || present.has(lower)) continue;
+      vault.push({
+        key: info.key,
+        type: readPropertyType(this.app, info.key),
+        count: info.count,
+      });
+    }
+
+    return rankPropertyKeyOptions(vault);
+  }
+
   private addProperty(rawKey: string): void {
-    const key = rawKey.trim();
+    let key = rawKey.trim();
     if (!key || !this.currentFile) return;
+
+    // 属性键在 Obsidian 里大小写不敏感：库里已有同名键就沿用它的写法，免得
+    // frontmatter 里出现只差大小写的两份键（此时 addProperty 走的是「跳到已有行」）
+    key = resolvePropertyKeyCase(this.readFrontmatter(this.currentFile), key);
 
     const frontmatter = this.readFrontmatter(this.currentFile);
     const known =

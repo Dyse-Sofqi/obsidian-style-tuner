@@ -377,7 +377,7 @@ export default class LinterPlugin {
       callback: () => {
         void this.activatePropertiesView();
       },
-      icon: 'tags',
+      icon: 'lucide-info',
     });
   }
 

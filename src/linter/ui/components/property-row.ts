@@ -66,7 +66,7 @@ export interface PropertyRowHandlers {
  * 用带 `lucide-` 前缀的完整 id：Obsidian 的图标注册表就是这么存的，短名只是
  * 部分版本才有的别名。
  */
-const TYPE_ICON: Record<YamlPropertyType, string> = {
+export const TYPE_ICON: Record<YamlPropertyType, string> = {
   text: 'lucide-text',
   list: 'lucide-list',
   number: 'lucide-binary',
@@ -86,7 +86,7 @@ const TYPE_ICON: Record<YamlPropertyType, string> = {
  * - `tags` → `lucide-tags`（标签本标）
  * - `cssclasses` → `lucide-list`（它就是 multitext）
  */
-const KEY_ICON: Record<string, string> = {
+export const KEY_ICON: Record<string, string> = {
   aliases: 'lucide-forward',
   tags: 'lucide-tags',
   cssclasses: 'lucide-list',

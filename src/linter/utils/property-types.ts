@@ -81,7 +81,17 @@ interface MetadataTypeManagerLike {
 	/** 返回 Obsidian 内部的控件名（`multitext` / `number` / …） */
 	getAssignedType?: (key: string) => unknown;
 	getTypeInfo?: (key: string) => {expected?: {type?: unknown}; widget?: unknown} | null;
-	getAllPropertyInfos?: () => Map<string, {widget?: unknown}> | Record<string, {widget?: unknown}>;
+	getAllPropertyInfos?: () =>
+		| Map<string, {widget?: unknown; count?: unknown}>
+		| Record<string, {widget?: unknown; count?: unknown}>;
+	/**
+	 * 新 API（1.13+）：全库属性键聚合，小写键 → `{ name: 原始大小写, widget }`。
+	 * 旧入口 `getAllPropertyInfos` 在这一版已不存在（废弃提示指向的就是本方法），
+	 * 键清单与使用次数也拆成了两个方法。
+	 */
+	getAllProperties?: () => Record<string, {name?: unknown; widget?: unknown}>;
+	/** 各键在全库 frontmatter 里出现的次数（小写键 → 次数）。 */
+	getPropertyOccurrences?: () => Record<string, number>;
 }
 
 /** 反查表：Obsidian 控件名 → 本插件的属性类型（`multitext` 就是「列表」）。 */
@@ -139,6 +149,82 @@ export function readPropertyType(app: App, key: string): YamlPropertyType | null
 	if (!widget) return null;
 
 	return WIDGET_TO_PROPERTY_TYPE[widget] ?? null;
+}
+
+/** 全库里某个属性键的信息：键名（库里见到的原始大小写）与用了它的笔记数。 */
+export interface VaultPropertyKeyInfo {
+	key: string;
+	count?: number;
+}
+
+/**
+ * 全库已出现过的属性键，供「添加属性」的候选下拉用。
+ *
+ * 数据源是 `metadataTypeManager` 的聚合（设置里「所有属性」面板用的同一份）：
+ *
+ * - 键清单：`getAllProperties()`（1.13+，小写键 → `{ name: 原始大小写, widget }`，
+ *   覆盖全库 frontmatter 里出现过的所有键）；旧版入口 `getAllPropertyInfos` 作为
+ *   退化路径保留——1.13 上它已不存在，探测为函数才走。
+ * - 使用次数：`getPropertyOccurrences()`（小写键 → 次数），拿不到就缺省，
+ *   排序退化按名称。
+ *
+ * 都是内部 API，按项目约定能力探测 + 整体 try/catch：拿不到就返回空数组，
+ * 候选退化为空，功能不报错。类型映射不在这里做：候选构建时逐键走
+ * `readPropertyType`（三级探测），避免把三种返回形态再抄一遍。
+ */
+export function allVaultPropertyKeys(app: App): VaultPropertyKeyInfo[] {
+	const manager = (
+		app as unknown as { metadataTypeManager?: MetadataTypeManagerLike }
+	).metadataTypeManager;
+	if (!manager) return [];
+
+	try {
+		let occurrences: Record<string, number> | null = null;
+		try {
+			const raw = manager.getPropertyOccurrences?.();
+			if (raw && typeof raw === 'object') occurrences = raw as Record<string, number>;
+		} catch {
+			// 次数拿不到不影响键清单，count 缺省即可
+		}
+
+		const result: VaultPropertyKeyInfo[] = [];
+
+		if (typeof manager.getAllProperties === 'function') {
+			const props = manager.getAllProperties();
+			for (const [lower, info] of Object.entries(props ?? {})) {
+				// 值里的 name 是库里见到的原始大小写，优先用它——写下去的键和库里
+				// 其它笔记保持同一副面孔，而不是一律小写
+				const key = typeof info?.name === 'string' && info.name.trim() ? info.name : lower;
+				// 次数表里没有的键 = 登记过但还没被任何笔记用到，记 0——属性管理的
+				// 「隐藏使用次数为 0」靠它生效；undefined 只留给次数 API 整个拿不到
+				// 的退化情形（此时区分不了「没用过」和「未知」）
+				const used = occurrences ? (occurrences[lower] ?? 0) : undefined;
+				result.push({ key, count: used });
+			}
+			return result;
+		}
+
+		if (typeof manager.getAllPropertyInfos === 'function') {
+			const infos = manager.getAllPropertyInfos();
+			const entries: [string, {widget?: unknown; count?: unknown}][] =
+				infos instanceof Map ? [...infos] : Object.entries(infos ?? {});
+			for (const [key, info] of entries) {
+				if (typeof key !== 'string' || !key.trim()) continue;
+				const known = typeof info?.count === 'number' ? info.count : undefined;
+				const used = known ?? (occurrences ? (occurrences[key.toLowerCase()] ?? 0) : undefined);
+				result.push({ key, count: used });
+			}
+		}
+
+		return result;
+	} catch (error) {
+		logWarn(
+			`could not read the vault property keys: ${
+				error instanceof Error ? error.message : String(error)
+			}`
+		);
+		return [];
+	}
 }
 
 
