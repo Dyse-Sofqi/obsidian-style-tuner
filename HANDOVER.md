@@ -57,12 +57,18 @@ renamed to **Style Tuner** (`style-tuner`).
 ## Release process
 
 1. Update `manifest.json` + `package.json` versions (`npm version patch|minor|major`,
-   then `yarn bump`).
-2. Commit, tag, and push tags; the GitHub Action
-   (`.github/workflows/release.yml`) builds and creates a draft release with
-   `main.js`, `manifest.json`, and `styles.css`.
-3. After the first community-plugin submission is accepted, keep the
-   `versions.json` ↔ `manifest.json` mapping consistent for every release.
+   then `npm run bump`), and add a CHANGELOG entry for the version.
+2. Commit, tag, and push. If `github.com` git endpoints are unreachable, the
+   REST-API object push (blobs → tree → commit → tag → refs, replicating local
+   shas byte-exactly, as done for 1.3.2/1.3.3) works over `api.github.com`.
+3. Create the GitHub Release: `gh release create <tag> main.js manifest.json
+   styles.css --notes-file <notes>` (notes = the CHANGELOG section + a CHANGELOG
+   link). The Gitee mirror syncs code and tags automatically, but **releases do
+   not follow the mirror** — they must be created on the Gitee side.
+4. Mirror the release to Gitee: `npm run gitee-release -- <tag>` (or
+   `node gitee-release.mjs <tag>`). Idempotent: reuses an existing Gitee release,
+   skips already-uploaded assets, and re-aligns the body with CHANGELOG.
+5. Keep the `versions.json` ↔ `manifest.json` mapping consistent for every release.
 
 ## Local development
 
