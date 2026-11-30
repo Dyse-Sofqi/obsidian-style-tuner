@@ -1435,7 +1435,8 @@
 .style-tuner-properties-view .style-tuner-properties-manage-list .style-tuner-properties-table-header,
 .style-tuner-properties-view .style-tuner-properties-manage-list .style-tuner-properties-stat-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 3.5em;
+  /* 统计列固定 5em：表头要容纳「隐藏 0 次」复选框 + 列名 + 排序箭头 */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 5em;
   gap: var(--size-2-2, 4px);
   align-items: center;
 }
@@ -1518,20 +1519,87 @@
   text-align: right;
 }
 
-/* 属性管理页签的工具栏：「隐藏使用次数为 0 的属性」复选框 */
-.style-tuner-properties-view .style-tuner-properties-manage-toolbar {
-  margin-bottom: var(--size-2-2, 4px);
+/* 批量操作历史条：撤回 / 重做两个图标按钮，页签栏正下方；仅在属性管理 /
+   标签管理页签显示（文档属性页签全是单文档操作），无可应用记录时按钮半透明禁用。
+   两个页签的批量操作共用一份历史 */
+.style-tuner-properties-view .style-tuner-properties-history {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--size-2-1, 2px);
+  margin-bottom: var(--size-2-1, 2px);
 }
 
-.style-tuner-properties-view .style-tuner-properties-manage-toggle {
+.style-tuner-properties-view .style-tuner-properties-history button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-s, 4px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.style-tuner-properties-view .style-tuner-properties-history button:hover:not(:disabled) {
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+}
+
+.style-tuner-properties-view .style-tuner-properties-history button:disabled {
+  opacity: 0.4;
+}
+
+.style-tuner-properties-view .style-tuner-properties-history button .svg-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* 统计列表头：「隐藏 0 次」复选框 + 排序按钮右对齐挤在一格 */
+.style-tuner-properties-view .style-tuner-properties-table-header .style-tuner-property-stat-count {
   display: flex;
   align-items: center;
-  gap: var(--size-2-2, 4px);
-  padding: var(--size-2-1, 2px) var(--size-2-2, 4px);
+  justify-content: flex-end;
+  gap: var(--size-2-1, 2px);
+}
+
+/* 表头排序按钮：列名 + 方向箭头；未排序时是上下双箭头（随表头淡色），
+   生效方向时箭头提亮一档 */
+.style-tuner-properties-view .style-tuner-manage-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2-1, 2px);
+  padding: 0;
+  border: none;
   border-radius: var(--radius-s, 4px);
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-size: inherit;
+  cursor: default;
+}
+
+.style-tuner-properties-view .style-tuner-manage-sort:hover {
+  background-color: transparent;
+  box-shadow: none;
   color: var(--text-muted);
-  font-size: var(--font-ui-smaller, 12px);
-  cursor: pointer;
+}
+
+.style-tuner-properties-view .style-tuner-manage-sort .style-tuner-manage-sort-icon {
+  display: inline-flex;
+}
+
+.style-tuner-properties-view .style-tuner-manage-sort .style-tuner-manage-sort-icon .svg-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.style-tuner-properties-view .style-tuner-manage-sort.is-active .style-tuner-manage-sort-icon {
+  color: var(--text-muted);
 }
 
 /* 统计列表的空态文案 */
@@ -1548,20 +1616,24 @@
   text-decoration: underline;
 }
 
-/* 标签重命名弹窗 */
-.style-tuner-tag-rename-hint {
+/* 标签重命名弹窗（属性重命名 / 删除弹窗复用同一组布局，见 property-batch-modals.ts） */
+.style-tuner-tag-rename-hint,
+.style-tuner-property-batch-hint {
   margin-bottom: var(--size-4-2, 8px);
   color: var(--text-muted);
   font-size: var(--font-ui-smaller, 12px);
 }
 
-.style-tuner-tag-rename-input {
+.style-tuner-tag-rename-input,
+.style-tuner-property-batch-input {
   width: 100%;
   margin-bottom: var(--size-4-2, 8px);
 }
 
-/* 合并提示：目标名已是库里标签（不阻止，只提醒防误操作） */
-.style-tuner-tag-rename-merge {
+/* 合并提示：目标名已是库里标签（不阻止，只提醒防误操作）；
+   属性弹窗的警示行（保留键 / 非法键名 / 时间戳键重插提示）共用这套配色 */
+.style-tuner-tag-rename-merge,
+.style-tuner-property-batch-warning {
   margin-bottom: var(--size-4-2, 8px);
   color: var(--text-warning);
   font-size: var(--font-ui-smaller, 12px);
@@ -1569,6 +1641,16 @@
 
 /* 子树复选框行 */
 .style-tuner-tag-rename-option {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-2, 4px);
+  margin-bottom: var(--size-4-2, 8px);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller, 12px);
+  cursor: pointer;
+}
+
+.style-tuner-property-batch-option {
   display: flex;
   align-items: center;
   gap: var(--size-2-2, 4px);

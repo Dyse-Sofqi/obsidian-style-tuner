@@ -76,6 +76,57 @@ export async function assignPropertyType(
 	return false;
 }
 
+/**
+ * 从 types.json 里移除某个键的类型登记（所有大小写变体一并清）。
+ *
+ * 全库重命名 / 删除属性后调用：键本身已经不存在了，登记留着只会让「属性管理」
+ * 里多一条使用次数为 0 的僵尸条目。重命名时先移除旧键，再按原类型登记新键。
+ *
+ * `metadataTypeManager` 没有公开的「取消登记」入口，只能走 types.json 文件——
+ * Obsidian 有文件监听，会自己重新载入（与 `assignPropertyType` 的退化路径同一
+ * 套能力探测）。写不到时只记告警返回 false：登记残留只是显示层面的残留，
+ * 不影响笔记数据。
+ *
+ * @return {boolean} 是否真的移除了
+ */
+export async function removePropertyTypeRegistration(app: App, key: string): Promise<boolean> {
+	const trimmedKey = key.trim();
+	if (!trimmedKey) return false;
+
+	const vault = app.vault as unknown as ConfigJsonVaultLike;
+	if (
+		typeof vault?.readConfigJson !== 'function' ||
+		typeof vault?.writeConfigJson !== 'function'
+	) {
+		return false;
+	}
+
+	try {
+		const data = (await vault.readConfigJson('types')) as TypesConfig | null;
+		const types = { ...(data?.types ?? {}) };
+
+		const lower = trimmedKey.toLowerCase();
+		let removed = false;
+		for (const existing of Object.keys(types)) {
+			if (existing.toLowerCase() === lower) {
+				delete types[existing];
+				removed = true;
+			}
+		}
+		if (!removed) return false;
+
+		await vault.writeConfigJson('types', { ...(data ?? {}), types });
+		return true;
+	} catch (error) {
+		logWarn(
+			`could not remove the property type of "${trimmedKey}" from types.json: ${
+				error instanceof Error ? error.message : String(error)
+			}`
+		);
+		return false;
+	}
+}
+
 interface MetadataTypeManagerLike {
 	setType?: (key: string, type: string) => unknown;
 	/** 返回 Obsidian 内部的控件名（`multitext` / `number` / …） */

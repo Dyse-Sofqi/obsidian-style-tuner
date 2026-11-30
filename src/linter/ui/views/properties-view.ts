@@ -2,7 +2,19 @@ import { ItemView, Menu, Notice, TFile, WorkspaceLeaf, getLanguage, setIcon } fr
 import type LinterPlugin from '../../main';
 import { getTextInLanguage, type LanguageStringKey } from '../../lang/helpers';
 import { logWarn } from '../../utils/logger';
-import { assignPropertyType, allVaultPropertyKeys, readPropertyType } from '../../utils/property-types';
+import {
+  assignPropertyType,
+  allVaultPropertyKeys,
+  readPropertyType,
+  removePropertyTypeRegistration,
+} from '../../utils/property-types';
+import { countPropertyNotes, deleteVaultProperty, renameVaultProperty } from '../../utils/property-batch';
+import {
+  BatchHistory,
+  type BatchFileSnapshot,
+  type BatchOperationRecord,
+  type BatchSettingsPoint,
+} from '../../utils/batch-history';
 import {
   rankPropertyKeyOptions,
   resolvePropertyKeyCase,
@@ -12,14 +24,24 @@ import {
   applyPendingValues,
   buildPropertyRows,
   isBlankValue,
+  resolvePropertyType,
   type PropertyRow,
 } from '../../utils/properties-model';
 import {
   readTimestampKeys,
   timestampTypeFor,
 } from '../../utils/timestamp-format';
-import { normalizeYamlAttributeEntries, type YamlAttributeEntry } from '../../utils/yaml-attributes';
-import { createPropertyRow, type PropertyRowHandlers } from '../components/property-row';
+import {
+  fixedPropertyTypeFor,
+  isReservedPropertyKey,
+  normalizeYamlAttributeEntries,
+  type YamlAttributeEntry,
+} from '../../utils/yaml-attributes';
+import {
+  createPropertyRow,
+  openPropertyTypeMenu,
+  type PropertyRowHandlers,
+} from '../components/property-row';
 import { ListValueSuggest } from '../components/list-value-suggest';
 import { PropertyKeySuggest, propertyKeyIcon } from '../components/property-key-suggest';
 import { ListValueIndex } from '../../utils/list-values';
@@ -27,6 +49,7 @@ import { deleteVaultTag, fileUsesTag, renameVaultTag, VaultTagIndex } from '../.
 import type { PropertyDisplayNameEntry } from '../../utils/yaml-attributes';
 import { TagPanelSuggest } from '../components/tag-panel-suggest';
 import { TagDeleteConfirmModal, TagRenameModal } from '../modals/tag-rename-modal';
+import { PropertyDeleteConfirmModal, PropertyRenameModal } from '../modals/property-batch-modals';
 
 /**
  * 侧边栏「属性」视图。
@@ -52,6 +75,9 @@ export const propertiesViewType = 'style-tuner-properties';
 
 /** 属性标签页里的页签：文档属性 / 属性管理 / 标签管理。 */
 export type PropertiesViewTab = 'document' | 'manage' | 'tags';
+
+/** 属性管理三列表格的排序列（表头点击筛选）。 */
+type ManageSortColumn = 'key' | 'display' | 'count';
 
 /** 页签定义：图标与文案。第一个是打开视图时的默认页签。 */
 const VIEW_TABS: readonly {
@@ -96,6 +122,13 @@ export class PropertiesView extends ItemView {
   private activeTab: PropertiesViewTab = 'document';
   /** 属性管理页签：是否隐藏使用次数为 0 的键（默认勾选，会话内记忆）。 */
   private hideZeroCount = true;
+  /**
+   * 属性管理表头的排序（会话内记忆；null = 默认排序）。
+   *
+   * 默认排序由 `rankPropertyKeyOptions` 给出（使用数高→低，键名次序兜底）；
+   * 表头点击在「升序 → 降序 → 默认」间循环。
+   */
+  private manageSort: { column: ManageSortColumn; direction: 'asc' | 'desc' } | null = null;
 
   /** 属性管理译名单元格的防抖落盘计时器（整表一份，连打只存最后一次）。 */
   private displayNameSaveTimer: number | null = null;
@@ -108,6 +141,19 @@ export class PropertiesView extends ItemView {
   private tabPanes = new Map<PropertiesViewTab, HTMLElement>();
   private manageListEl: HTMLElement | null = null;
   private tagsListEl: HTMLElement | null = null;
+
+  /**
+   * 批量操作历史（撤回 / 重做）：会话内内存，不落盘，视图关闭即丢弃。
+   *
+   * 属性管理与标签管理的四个批量操作共用一份——都是全库级别的改动，所以
+   * 历史条不放进各自页签，而是放在页签栏正下方。
+   */
+  private readonly batchHistory = new BatchHistory();
+  private historyBarEl: HTMLElement | null = null;
+  private historyUndoBtn: HTMLButtonElement | null = null;
+  private historyRedoBtn: HTMLButtonElement | null = null;
+  /** 撤回 / 重做正在应用：防连点重入（同一条记录被应用两次）。 */
+  private historyApplying = false;
 
   /**
    * 全库标签索引（按使用笔记数排序），元数据一变就失效。
@@ -171,6 +217,7 @@ export class PropertiesView extends ItemView {
     this.contentEl.addClass('style-tuner-properties-view');
 
     this.buildTabBar();
+    this.buildHistoryBar();
     this.buildDocumentPane();
     this.buildManagePane();
     this.buildTagsPane();
@@ -206,6 +253,54 @@ export class PropertiesView extends ItemView {
       button.addEventListener('click', () => this.setActiveTab(tab.id));
       this.tabButtons.set(tab.id, button);
     }
+  }
+
+  /**
+   * 批量操作历史条：撤回 / 重做两个图标按钮，页签栏正下方。
+   *
+   * 两个页签的批量操作共用一份历史（都是全库级别的改动），按钮不放进各自的
+   * 页签；只在属性管理 / 标签管理页签显示——文档属性页签全是单文档操作，
+   * 用不到它（见 refreshHistoryBar）。
+   */
+  private buildHistoryBar(): void {
+    const bar = this.contentEl.createDiv('style-tuner-properties-history');
+    this.historyBarEl = bar;
+
+    this.historyUndoBtn = bar.createEl('button', {
+      cls: 'style-tuner-properties-history-button',
+      attr: { type: 'button', 'aria-label': getTextInLanguage('properties-view.history-undo') },
+    });
+    setIcon(this.historyUndoBtn, 'lucide-undo-2');
+    this.historyUndoBtn.addEventListener('click', () => void this.undoBatch());
+
+    this.historyRedoBtn = bar.createEl('button', {
+      cls: 'style-tuner-properties-history-button',
+      attr: { type: 'button', 'aria-label': getTextInLanguage('properties-view.history-redo') },
+    });
+    setIcon(this.historyRedoBtn, 'lucide-redo-2');
+    this.historyRedoBtn.addEventListener('click', () => void this.redoBatch());
+
+    this.refreshHistoryBar();
+  }
+
+  /** 刷新历史条的可见性（随页签）与两个按钮的可用态 / 悬停提示。 */
+  private refreshHistoryBar(): void {
+    if (!this.historyBarEl || !this.historyUndoBtn || !this.historyRedoBtn) return;
+
+    // 文档属性页签不涉及批量操作：按钮条只在属性管理 / 标签管理里显示
+    this.historyBarEl.toggle(this.activeTab !== 'document');
+
+    const undoRecord = this.batchHistory.peekUndo();
+    this.historyUndoBtn.disabled = !undoRecord || this.historyApplying;
+    this.historyUndoBtn.title = undoRecord
+      ? getTextInLanguage('properties-view.history-undo-tooltip').replace('{LABEL}', undoRecord.label)
+      : getTextInLanguage('properties-view.history-undo');
+
+    const redoRecord = this.batchHistory.peekRedo();
+    this.historyRedoBtn.disabled = !redoRecord || this.historyApplying;
+    this.historyRedoBtn.title = redoRecord
+      ? getTextInLanguage('properties-view.history-redo-tooltip').replace('{LABEL}', redoRecord.label)
+      : getTextInLanguage('properties-view.history-redo');
   }
 
   /**
@@ -254,20 +349,15 @@ export class PropertiesView extends ItemView {
     );
   }
 
-  /** 页签二「属性管理」：全库属性清单 + 「隐藏使用次数为 0」开关。 */
+  /**
+   * 页签二「属性管理」：全库属性清单的三列表格。
+   *
+   * 「隐藏使用次数为 0」的复选框与三列的排序筛选都在表头上（见 renderManage），
+   * 这里只建容器。
+   */
   private buildManagePane(): void {
     const pane = this.contentEl.createDiv('style-tuner-properties-pane');
     this.tabPanes.set('manage', pane);
-
-    const toolbar = pane.createDiv('style-tuner-properties-manage-toolbar');
-    const toggle = toolbar.createEl('label', { cls: 'style-tuner-properties-manage-toggle' });
-    const checkbox = toggle.createEl('input', { type: 'checkbox' });
-    checkbox.checked = this.hideZeroCount;
-    checkbox.addEventListener('change', () => {
-      this.hideZeroCount = checkbox.checked;
-      this.renderManage();
-    });
-    toggle.createSpan({ text: getTextInLanguage('properties-view.manage-hide-zero') });
 
     // 专属类:三列表格的列宽只该作用于属性管理,标签管理仍是两列横向布局
     this.manageListEl = pane.createDiv('style-tuner-properties-stat-list style-tuner-properties-manage-list');
@@ -291,6 +381,9 @@ export class PropertiesView extends ItemView {
       if (id === tab) pane.show();
       else pane.hide();
     }
+
+    // 历史条跟着页签走：文档属性页签没有批量操作，不显示撤回 / 重做
+    this.refreshHistoryBar();
 
     if (tab === 'manage') this.renderManage();
     else if (tab === 'tags') this.renderTags();
@@ -603,10 +696,27 @@ export class PropertiesView extends ItemView {
     const focusKey = this.manageFocusKey;
     this.manageListEl.empty();
 
+    // 行类型与文档页签同一套解析（固定键 > 时间戳 hint > 标准条目 > types.json
+    // 登记 > 按值推断）：两处图标才不会打架，类型菜单的勾选态也由此对齐。
+    // 管理页没有单篇文档的值，推断一环传 undefined（落「文本」）
+    const typeHints: Record<string, PropertyRow['type']> = {};
+    for (const info of readTimestampKeys(this.plugin.settings).values()) {
+      typeHints[info.key] = timestampTypeFor(info.format);
+    }
+    const entries = new Map(
+      this.getEntries().map((entry) => [entry.key.toLowerCase(), entry])
+    );
+
     const options = rankPropertyKeyOptions(
       allVaultPropertyKeys(this.app).map((info) => ({
         key: info.key,
-        type: readPropertyType(this.app, info.key),
+        type: resolvePropertyType(
+          info.key,
+          entries.get(info.key.toLowerCase())?.type ?? null,
+          typeHints[info.key] ?? null,
+          undefined,
+          (key) => readPropertyType(this.app, key)
+        ),
         count: info.count,
       }))
     );
@@ -620,51 +730,131 @@ export class PropertiesView extends ItemView {
       return;
     }
 
-    // 三列表格：属性 / 译名 / 统计。译名列行内直接编辑「属性显示名」映射，
-    // 与设置页里那份列表写的是同一份数据
-    const header = this.manageListEl.createDiv('style-tuner-properties-table-header');
-    header.createSpan({
-      cls: 'style-tuner-property-stat-key',
-      text: getTextInLanguage('properties-view.manage-col-property'),
-    });
-    header.createSpan({
-      cls: 'style-tuner-property-stat-display',
-      text: getTextInLanguage('properties-view.manage-col-display'),
-    });
-    header.createSpan({
-      cls: 'style-tuner-property-stat-count',
-      text: getTextInLanguage('properties-view.manage-col-count'),
-    });
-
-    const entries = new Map(
-      this.getEntries().map((entry) => [entry.key.toLowerCase(), entry])
-    );
     const displayNames = this.getDisplayNames();
-
+    // 各键的生效译名（标准条目译名优先，映射回退）：排序与译名列共用同一来源
+    const effectiveNames = new Map<string, string>();
     for (const option of visible) {
+      const lowerKey = option.key.toLowerCase();
+      effectiveNames.set(
+        lowerKey,
+        entries.get(lowerKey)?.label?.trim() || displayNames[lowerKey] || ''
+      );
+    }
+
+    // 三列表格：属性 / 译名 / 统计，表头点击排序（统计列还带「隐藏 0 次」复选框）。
+    // 译名列行内直接编辑「属性显示名」映射，与设置页里那份列表写的是同一份数据
+    const header = this.manageListEl.createDiv('style-tuner-properties-table-header');
+    this.buildManageSortHeader(
+      header,
+      'key',
+      'style-tuner-property-stat-key',
+      'properties-view.manage-col-property'
+    );
+    this.buildManageSortHeader(
+      header,
+      'display',
+      'style-tuner-property-stat-display',
+      'properties-view.manage-col-display'
+    );
+
+    // 统计列：从旧工具栏挪进来的「隐藏使用次数为 0」复选框 + 排序按钮
+    const countHeader = header.createSpan('style-tuner-property-stat-count');
+    const hideZero = countHeader.createEl('input', {
+      type: 'checkbox',
+      attr: { 'aria-label': getTextInLanguage('properties-view.manage-hide-zero') },
+    });
+    hideZero.checked = this.hideZeroCount;
+    hideZero.title = getTextInLanguage('properties-view.manage-hide-zero');
+    hideZero.addEventListener('change', () => {
+      this.hideZeroCount = hideZero.checked;
+      this.renderManage();
+    });
+    this.buildManageSortButton(countHeader, 'count', 'properties-view.manage-col-count');
+
+    for (const option of this.sortManageOptions(visible, effectiveNames)) {
       const row = this.manageListEl.createDiv('style-tuner-properties-stat-row');
       row.addClass('is-clickable');
       row.dataset.key = option.key;
 
-      // 属性列：图标 + 键名；单击跳转搜索该属性，复刻原生「所有属性」面板的
-      // 默认行为——`["key"]` 是属性存在性操作符，命中拥有该键的笔记
+      // 属性列：图标 + 键名。图标与文档属性页签同一套——同一个 button 样式、
+      // 同一个类型菜单，点击即可全库登记的属性类型；键名单击跳转搜索该属性，
+      // 复刻原生「所有属性」面板的默认行为——`["key"]` 是属性存在性操作符，
+      // 命中拥有该键的笔记
       const keyCell = row.createSpan('style-tuner-property-stat-key');
-      const icon = keyCell.createSpan('style-tuner-property-stat-icon');
+      const icon = keyCell.createEl('button', {
+        cls: 'style-tuner-property-stat-icon style-tuner-property-icon',
+        attr: { type: 'button' },
+      });
+      icon.title = getTextInLanguage('properties-view.change-type');
       setIcon(icon, propertyKeyIcon(option));
+      icon.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openPropertyTypeMenu(event, option.key, option.type, (key, type) =>
+          void this.changeType(key, type)
+        );
+      });
       keyCell.createSpan({ cls: 'style-tuner-property-stat-name', text: option.key });
       row.addEventListener('click', () => this.openGlobalSearch(`["${option.key}"]`));
 
-      // 译名列：显示**生效值**——标准键条目自带的译名优先，「属性显示名」映射回退
-      //（与文档页签的解析一致，已有译名的键在这里原样继承）；行内编辑写回对应来源
+      // 右键：菜单提供重命名 / 删除（交互与标签管理一致）。Obsidian 固定属性的
+      // 键名由核心写死，两个操作都不可用
+      const isReserved = isReservedPropertyKey(option.key);
+      const isTimestampKey = Object.keys(typeHints).some(
+        (hintKey) => hintKey.toLowerCase() === option.key.toLowerCase()
+      );
+      const hasStandardEntry = entries.has(option.key.toLowerCase());
+      row.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        const menu = new Menu();
+        menu.addItem((item) =>
+          item
+            .setTitle(getTextInLanguage('properties-view.property-menu-rename'))
+            .setIcon('lucide-pencil')
+            .setDisabled(isReserved)
+            .onClick(() => {
+              new PropertyRenameModal(
+                this.app,
+                option.key,
+                countPropertyNotes(this.app, option.key),
+                (candidate) =>
+                  // 候选名与被重命名的键是同一个属性（只差大小写）时不叫「合并」
+                  candidate === option.key.toLowerCase()
+                    ? null
+                    : countPropertyNotes(this.app, candidate),
+                (newKey) => void this.renamePropertyEverywhere(option.key, newKey)
+              ).open();
+            })
+        );
+        menu.addItem((item) =>
+          item
+            .setTitle(getTextInLanguage('properties-view.property-menu-delete'))
+            .setIcon('lucide-trash-2')
+            .setDisabled(isReserved)
+            .onClick(() => {
+              new PropertyDeleteConfirmModal(
+                this.app,
+                option.key,
+                countPropertyNotes(this.app, option.key),
+                { hasStandardEntry, isTimestampKey },
+                (removeStandardEntry) =>
+                  void this.deletePropertyEverywhere(option.key, removeStandardEntry)
+              ).open();
+            })
+        );
+        menu.showAtMouseEvent(event);
+      });
+
+      // 译名列：显示**生效值**（与排序同源——标准键条目译名优先、映射回退，
+      // 与文档页签的解析一致）；行内编辑写回对应来源
       const lowerKey = option.key.toLowerCase();
-      const standardEntry = entries.get(lowerKey);
       const displayCell = row.createSpan('style-tuner-property-stat-display');
       const displayInput = displayCell.createEl('input', {
         type: 'text',
         cls: 'style-tuner-property-stat-input',
         attr: { spellcheck: 'false' },
       });
-      displayInput.value = standardEntry?.label?.trim() || displayNames[lowerKey] || '';
+      displayInput.value = effectiveNames.get(lowerKey) ?? '';
       displayCell.addEventListener('click', (event) => event.stopPropagation());
       displayInput.addEventListener('focus', () => {
         this.manageFocusKey = option.key;
@@ -720,6 +910,90 @@ export class PropertiesView extends ItemView {
         input.setSelectionRange(end, end);
       }
     }
+  }
+
+  /** 表头的排序单元格：保留列类（列宽由三列网格统一控制），内部是排序按钮。 */
+  private buildManageSortHeader(
+    header: HTMLElement,
+    column: ManageSortColumn,
+    columnClass: string,
+    labelKey: LanguageStringKey
+  ): void {
+    this.buildManageSortButton(header.createSpan(columnClass), column, labelKey);
+  }
+
+  /** 排序按钮：列名 + 方向箭头（未排序时是上下双箭头），点击循环切换。 */
+  private buildManageSortButton(
+    cell: HTMLElement,
+    column: ManageSortColumn,
+    labelKey: LanguageStringKey
+  ): void {
+    const active = this.manageSort?.column === column ? this.manageSort.direction : null;
+
+    const button = cell.createEl('button', {
+      cls: 'style-tuner-manage-sort',
+      attr: { type: 'button', 'aria-label': getTextInLanguage(labelKey) },
+    });
+    if (active) button.addClass('is-active');
+    button.createSpan({ cls: 'style-tuner-manage-sort-label', text: getTextInLanguage(labelKey) });
+    const icon = button.createSpan('style-tuner-manage-sort-icon');
+    setIcon(
+      icon,
+      active === 'asc'
+        ? 'lucide-chevron-up'
+        : active === 'desc'
+          ? 'lucide-chevron-down'
+          : 'lucide-chevrons-up-down'
+    );
+    button.title = getTextInLanguage('properties-view.manage-sort-hint');
+    button.addEventListener('click', () => this.cycleManageSort(column));
+  }
+
+  /** 表头点击循环：无排序 → 升序 → 降序 → 默认（使用数高→低）。 */
+  private cycleManageSort(column: ManageSortColumn): void {
+    const current = this.manageSort;
+    if (!current || current.column !== column) {
+      this.manageSort = { column, direction: 'asc' };
+    } else if (current.direction === 'asc') {
+      this.manageSort = { column, direction: 'desc' };
+    } else {
+      this.manageSort = null;
+    }
+    this.renderManage();
+  }
+
+  /**
+   * 表头筛选：按当前排序列重排（默认排序原样返回——`rankPropertyKeyOptions`
+   * 已按使用数高→低给出）。
+   *
+   * 名称类排序大小写不敏感、按数字语义比较（`tag2` 排在 `tag10` 前面）；
+   * 译名的空值恒排最后，升序降序都不让空白行挡在最前。
+   */
+  private sortManageOptions(
+    options: PropertyKeyOption[],
+    effectiveNames: ReadonlyMap<string, string>
+  ): PropertyKeyOption[] {
+    if (!this.manageSort) return options;
+
+    const { column, direction } = this.manageSort;
+    const factor = direction === 'asc' ? 1 : -1;
+
+    return [...options].sort((a, b) => {
+      if (column === 'count') {
+        return ((a.count ?? 0) - (b.count ?? 0)) * factor;
+      }
+
+      if (column === 'display') {
+        const aName = effectiveNames.get(a.key.toLowerCase()) ?? '';
+        const bName = effectiveNames.get(b.key.toLowerCase()) ?? '';
+        if (!aName && bName) return 1;
+        if (aName && !bName) return -1;
+        if (!aName && !bName) return 0;
+        return aName.localeCompare(bName, undefined, { sensitivity: 'base', numeric: true }) * factor;
+      }
+
+      return a.key.localeCompare(b.key, undefined, { sensitivity: 'base', numeric: true }) * factor;
+    });
   }
 
   /**
@@ -854,11 +1128,26 @@ export class PropertiesView extends ItemView {
       return;
     }
 
-    // 批量写盘会触发一串 changed 逐个作废索引，统计列表靠 scheduleStatRender
-    // 随事件流收敛到最终状态——这里不做立即重画：此刻缓存还是「一半新一半旧」，
-    // 画出来反而是错的中间态
+    // 批量重命名标签会同步更新 frontmatter 与正文行内
     this.vaultTagIndex.invalidate();
     this.listValueIndex.invalidate();
+
+    // 批量写盘会触发一串 changed 逐个作废索引，统计列表靠 scheduleStatRender
+    // 随事件流收敛到最终状态——这里不做立即重画：此刻缓存还是「一半新一半旧」，
+    // 改十个标签显示 9 + 1 的残留就是它，靠这条链路自然修正。
+    this.vaultTagIndex.invalidate();
+    this.listValueIndex.invalidate();
+
+    // 入历史：标签操作只动文件，无配置侧；撤回 / 重做按全文快照还原
+    this.batchHistory.record({
+      kind: 'tag-rename',
+      label: this.batchLabel('properties-view.history-label-tag-rename', {
+        FROM: `#${oldTag}`,
+        TO: `#${newTag}`,
+      }),
+      files: result.snapshots,
+    });
+    this.refreshHistoryBar();
 
     const succeeded = result.done - result.failed;
     if (succeeded > 0) {
@@ -910,6 +1199,14 @@ export class PropertiesView extends ItemView {
     this.vaultTagIndex.invalidate();
     this.listValueIndex.invalidate();
 
+    // 入历史：标签操作只动文件，无配置侧；撤回 / 重做按全文快照还原
+    this.batchHistory.record({
+      kind: 'tag-delete',
+      label: this.batchLabel('properties-view.history-label-tag-delete', { TAG: `#${tag}` }),
+      files: result.snapshots,
+    });
+    this.refreshHistoryBar();
+
     if (this.activeTab === 'tags') this.renderTags();
 
     const succeeded = result.done - result.failed;
@@ -925,6 +1222,434 @@ export class PropertiesView extends ItemView {
         getTextInLanguage('properties-view.tag-delete-failed').replace('{COUNT}', String(result.failed))
       );
     }
+  }
+
+  /** 拼一条批量操作的说明文案（`{KEY}` 占位符逐个替换），入历史与通知都用它。 */
+  private batchLabel(key: LanguageStringKey, params: Record<string, string>): string {
+    let text = getTextInLanguage(key);
+    for (const [param, value] of Object.entries(params)) {
+      text = text.replace(`{${param}}`, value);
+    }
+    return text;
+  }
+
+  /** 配置快照点：三份数组的深拷贝（缺失记空数组——读侧行为与缺键等价）。 */
+  private captureSettingsPoint(): BatchSettingsPoint {
+    const cloneArray = (value: unknown): unknown[] =>
+      Array.isArray(value) ? (JSON.parse(JSON.stringify(value)) as unknown[]) : [];
+
+    const ruleConfig = this.plugin.settings.ruleConfigs['insert-yaml-attributes'] as
+      | Record<string, unknown>
+      | undefined;
+    const sortConfig = this.plugin.settings.ruleConfigs['yaml-key-sort'] as
+      | Record<string, unknown>
+      | undefined;
+
+    return {
+      textToInsert: cloneArray(ruleConfig?.['text-to-insert']),
+      displayNames: cloneArray(ruleConfig?.['property-display-names']),
+      priorityKeys: cloneArray(sortConfig?.['yaml-key-priority-sort-order']),
+    };
+  }
+
+  /** 把配置快照点写回设置（再克隆一次，避免快照与活数组互相串改）。 */
+  private restoreSettingsPoint(point: BatchSettingsPoint): void {
+    const cloneArray = (value: unknown): unknown[] =>
+      Array.isArray(value) ? (JSON.parse(JSON.stringify(value)) as unknown[]) : [];
+
+    const ruleConfig = (this.plugin.settings.ruleConfigs['insert-yaml-attributes'] ??= {}) as
+      Record<string, unknown>;
+    ruleConfig['text-to-insert'] = cloneArray(point.textToInsert);
+    ruleConfig['property-display-names'] = cloneArray(point.displayNames);
+
+    const sortConfig = (this.plugin.settings.ruleConfigs['yaml-key-sort'] ??= {}) as
+      Record<string, unknown>;
+    sortConfig['yaml-key-priority-sort-order'] = cloneArray(point.priorityKeys);
+
+    void this.plugin.saveSettings();
+  }
+
+  /** 读 types.json 整份数据（能力探测，拿不到返回 undefined——记录里就缺省这一侧）。 */
+  private async readTypesData(): Promise<unknown> {
+    const vault = this.app.vault as unknown as {
+      readConfigJson?: (name: string) => Promise<unknown>;
+    };
+    if (typeof vault.readConfigJson !== 'function') return undefined;
+    try {
+      return await vault.readConfigJson('types');
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** 把 types.json 整份写回（撤回 / 重做里类型登记侧的最后一步）。 */
+  private async restoreTypesData(data: unknown): Promise<void> {
+    const vault = this.app.vault as unknown as {
+      writeConfigJson?: (name: string, data: unknown) => Promise<unknown>;
+    };
+    if (typeof vault.writeConfigJson !== 'function') return;
+    try {
+      await vault.writeConfigJson('types', data ?? {});
+    } catch (error) {
+      logWarn(
+        `could not restore types.json: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+
+  /**
+   * 按快照逐篇还原文件：撤回要求当前内容等于 `after` 才写回 `before`，重做反之。
+   *
+   * 内容对不上 = 操作之后用户又编辑过这篇——**跳过并计数，绝不覆盖**；文件被
+   * 删除 / 改名同样跳过。部分跳过不影响整体撤回（其余篇照常还原），已跳过的
+   * 篇目重做时也由同一套比对兜着。
+   */
+  private async restoreBatchFiles(
+    snapshots: BatchFileSnapshot[],
+    direction: 'undo' | 'redo'
+  ): Promise<{ restored: number; skipped: number }> {
+    let restored = 0;
+    let skipped = 0;
+
+    for (const snapshot of snapshots) {
+      const file = this.app.vault.getAbstractFileByPath(snapshot.path);
+      if (!(file instanceof TFile)) {
+        skipped += 1;
+        continue;
+      }
+
+      const current = await this.app.vault.cachedRead(file);
+      const expected = direction === 'undo' ? snapshot.after : snapshot.before;
+      const target = direction === 'undo' ? snapshot.before : snapshot.after;
+      if (current !== expected) {
+        skipped += 1;
+        continue;
+      }
+      if (current === target) continue;
+
+      try {
+        await this.app.vault.modify(file, target);
+        restored += 1;
+      } catch (error) {
+        skipped += 1;
+        logWarn(
+          `could not restore "${file.path}" during batch ${direction}: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
+      }
+    }
+
+    return { restored, skipped };
+  }
+
+  /** 撤回最近一次批量操作（文件快照 + 属性操作的配置与类型登记）。 */
+  private async undoBatch(): Promise<void> {
+    if (this.historyApplying) return;
+    const record = this.batchHistory.takeUndo();
+    if (!record) return;
+
+    this.historyApplying = true;
+    this.refreshHistoryBar();
+    try {
+      await this.applyBatchRecord(record, 'undo');
+      this.batchHistory.recordRedo(record);
+    } finally {
+      this.historyApplying = false;
+      this.refreshHistoryBar();
+    }
+  }
+
+  /** 重做最近一次被撤回的批量操作。 */
+  private async redoBatch(): Promise<void> {
+    if (this.historyApplying) return;
+    const record = this.batchHistory.takeRedo();
+    if (!record) return;
+
+    this.historyApplying = true;
+    this.refreshHistoryBar();
+    try {
+      await this.applyBatchRecord(record, 'redo');
+      this.batchHistory.recordUndo(record);
+    } finally {
+      this.historyApplying = false;
+      this.refreshHistoryBar();
+    }
+  }
+
+  /** 应用一条操作记录的对应一侧，并作废候选索引、重画页签、给出通知。 */
+  private async applyBatchRecord(
+    record: BatchOperationRecord,
+    direction: 'undo' | 'redo'
+  ): Promise<void> {
+    const { skipped } = await this.restoreBatchFiles(record.files, direction);
+
+    if (record.settings) {
+      this.restoreSettingsPoint(
+        direction === 'undo' ? record.settings.before : record.settings.after
+      );
+    }
+    if (record.typesData) {
+      await this.restoreTypesData(
+        direction === 'undo' ? record.typesData.before : record.typesData.after
+      );
+    }
+
+    this.listValueIndex.invalidate();
+    this.vaultTagIndex.invalidate();
+    this.scheduleRender(0);
+    this.scheduleStatRender();
+
+    new Notice(
+      getTextInLanguage(
+        direction === 'undo' ? 'properties-view.history-undone' : 'properties-view.history-redone'
+      ).replace('{LABEL}', record.label)
+    );
+    if (skipped > 0) {
+      new Notice(
+        getTextInLanguage('properties-view.history-skipped').replace('{COUNT}', String(skipped))
+      );
+    }
+  }
+
+  /** 全库批量重命名属性：进度提示 + 完成/失败汇总，随后迁移类型登记与配置引用。 */
+  private async renamePropertyEverywhere(oldKey: string, newKey: string): Promise<void> {
+    // 配置与类型登记的前态：文件批量不碰它们，但随后的迁移会，所以先抓下来
+    const settingsBefore = this.captureSettingsPoint();
+    const typesBefore = await this.readTypesData();
+
+    let progressNotice: Notice | null = null;
+    const result = await renameVaultProperty(this.app, oldKey, newKey, {
+      onProgress: ({ done, total }) => {
+        progressNotice ??= new Notice('', 0);
+        progressNotice.setMessage(
+          getTextInLanguage('properties-view.property-rename-progress')
+            .replace('{DONE}', String(done))
+            .replace('{TOTAL}', String(total))
+        );
+      },
+    });
+    progressNotice?.hide();
+
+    if (result.total === 0) {
+      new Notice(getTextInLanguage('properties-view.property-rename-none'));
+      return;
+    }
+
+    // 类型登记迁移：旧键的登记移除，新键按原类型登记（旧键没登记过就只清旧的）
+    const previousType = readPropertyType(this.app, oldKey);
+    await removePropertyTypeRegistration(this.app, oldKey);
+    if (previousType) await assignPropertyType(this.app, newKey, previousType);
+
+    // 配置里的引用跟着键走：条目键名、显示名映射、优先级列表
+    this.renameStandardReferences(oldKey, newKey);
+
+    // 键名变了，列表值索引里挂在旧键下的候选整体作废
+    this.listValueIndex.invalidate();
+    this.scheduleStatRender();
+
+    // 入历史：文件按全文快照还原，配置与类型登记按前后态写回
+    const settingsAfter = this.captureSettingsPoint();
+    const typesAfter = await this.readTypesData();
+    const record: BatchOperationRecord = {
+      kind: 'property-rename',
+      label: this.batchLabel('properties-view.history-label-property-rename', {
+        FROM: oldKey,
+        TO: newKey,
+      }),
+      files: result.snapshots,
+      settings: { before: settingsBefore, after: settingsAfter },
+    };
+    if (typesBefore !== undefined && typesAfter !== undefined) {
+      record.typesData = { before: typesBefore, after: typesAfter };
+    }
+    this.batchHistory.record(record);
+    this.refreshHistoryBar();
+
+    const succeeded = result.done - result.failed;
+    if (succeeded > 0) {
+      new Notice(
+        getTextInLanguage('properties-view.property-rename-done')
+          .replace('{COUNT}', String(succeeded))
+          .replace('{KEY}', newKey)
+      );
+    }
+    if (result.failed > 0) {
+      new Notice(
+        getTextInLanguage('properties-view.property-rename-failed').replace('{COUNT}', String(result.failed))
+      );
+    }
+  }
+
+  /** 全库批量删除属性：进度提示 + 完成/失败汇总，随后清类型登记与（可选）配置引用。 */
+  private async deletePropertyEverywhere(key: string, removeStandardEntry: boolean): Promise<void> {
+    // 配置与类型登记的前态：文件批量不碰它们，但随后的清理会，所以先抓下来
+    const settingsBefore = this.captureSettingsPoint();
+    const typesBefore = await this.readTypesData();
+
+    let progressNotice: Notice | null = null;
+    const result = await deleteVaultProperty(this.app, key, {
+      onProgress: ({ done, total }) => {
+        progressNotice ??= new Notice('', 0);
+        progressNotice.setMessage(
+          getTextInLanguage('properties-view.property-delete-progress')
+            .replace('{DONE}', String(done))
+            .replace('{TOTAL}', String(total))
+        );
+      },
+    });
+    progressNotice?.hide();
+
+    if (result.total === 0) {
+      new Notice(getTextInLanguage('properties-view.property-delete-none'));
+      return;
+    }
+
+    await removePropertyTypeRegistration(this.app, key);
+
+    // 「要插入的键」等配置按确认弹窗里的选择处理：不勾时条目保留，lint 会按
+    // 配置把键重新插回标准骨架
+    if (removeStandardEntry) this.removeStandardReferences(key);
+
+    this.listValueIndex.invalidate();
+    this.scheduleStatRender();
+
+    // 入历史：文件按全文快照还原，配置与类型登记按前后态写回
+    const settingsAfter = this.captureSettingsPoint();
+    const typesAfter = await this.readTypesData();
+    const record: BatchOperationRecord = {
+      kind: 'property-delete',
+      label: this.batchLabel('properties-view.history-label-property-delete', { KEY: key }),
+      files: result.snapshots,
+      settings: { before: settingsBefore, after: settingsAfter },
+    };
+    if (typesBefore !== undefined && typesAfter !== undefined) {
+      record.typesData = { before: typesBefore, after: typesAfter };
+    }
+    this.batchHistory.record(record);
+    this.refreshHistoryBar();
+
+    const succeeded = result.done - result.failed;
+    if (succeeded > 0) {
+      new Notice(
+        getTextInLanguage('properties-view.property-delete-done')
+          .replace('{COUNT}', String(succeeded))
+          .replace('{KEY}', key)
+      );
+    }
+    if (result.failed > 0) {
+      new Notice(
+        getTextInLanguage('properties-view.property-delete-failed').replace('{COUNT}', String(result.failed))
+      );
+    }
+  }
+
+  /**
+   * 键名变更后同步配置里的引用：「要插入的键」条目、「属性显示名」映射、
+   * 「YAML 键优先级排序」的优先级列表。内存立即生效，防抖落盘。
+   *
+   * 目标键已有引用时执行**「目标接纳源」**：目标条目 / 译名保持原样（缺译名 /
+   * 默认值时补上源的），源条目移除。不然会出现两条同名条目，而源条目还占着
+   * 原来的位置——文档页签取数组第一条、映射取后写入的，无论哪边都会让源配置
+   * 顶掉目标，看起来就像「name 覆盖了 memo」而不是「memo 接纳 name」。
+   */
+  private renameStandardReferences(oldKey: string, newKey: string): void {
+    const oldLower = oldKey.toLowerCase();
+    const newLower = newKey.toLowerCase();
+
+    const ruleConfig = (this.plugin.settings.ruleConfigs['insert-yaml-attributes'] ??= {}) as
+      Record<string, unknown>;
+    const standardEntries = ((ruleConfig['text-to-insert'] ??= []) as YamlAttributeEntry[]);
+    const sourceIndex = standardEntries.findIndex(
+      (entry) => entry.key.toLowerCase() === oldLower
+    );
+    if (sourceIndex >= 0) {
+      const targetEntry = standardEntries.find(
+        (entry, index) => index !== sourceIndex && entry.key.toLowerCase() === newLower
+      );
+      if (targetEntry) {
+        // 目标缺译名 / 默认值时把源的补上（目标的身份不变），随后源条目移除
+        const source = standardEntries[sourceIndex];
+        if (!targetEntry.label && source.label) targetEntry.label = source.label;
+        if (!targetEntry.value && source.value) targetEntry.value = source.value;
+        standardEntries.splice(sourceIndex, 1);
+      } else {
+        const entry = standardEntries[sourceIndex];
+        entry.key = newKey;
+        // 落到的键可能是保留键（如并入 aliases）：条目类型对齐 Obsidian 固定值
+        entry.type = fixedPropertyTypeFor(entry.key) ?? entry.type;
+      }
+    }
+
+    const displayNames = ((ruleConfig['property-display-names'] ??= []) as PropertyDisplayNameEntry[]);
+    const sourceMappingIndex = displayNames.findIndex(
+      (mapping) => mapping.key.toLowerCase() === oldLower
+    );
+    if (sourceMappingIndex >= 0) {
+      const hasTarget = displayNames.some(
+        (mapping, index) =>
+          index !== sourceMappingIndex && mapping.key.toLowerCase() === newLower
+      );
+      if (hasTarget) {
+        // 目标已有译名：目标的为准，源的移除——映射按小写键取值，同名两条会互相覆盖
+        displayNames.splice(sourceMappingIndex, 1);
+      } else {
+        displayNames[sourceMappingIndex].key = newKey;
+      }
+    }
+
+    const sortConfig = (this.plugin.settings.ruleConfigs['yaml-key-sort'] ??= {}) as
+      Record<string, unknown>;
+    const priority = sortConfig['yaml-key-priority-sort-order'];
+    if (Array.isArray(priority)) {
+      // 列表项按小写剥冒号后匹配（与排序规则自己的规整一致）
+      for (let index = priority.length - 1; index >= 0; index -= 1) {
+        const item = String(priority[index]).trim().replace(/:$/, '').toLowerCase();
+        if (item !== oldLower) continue;
+        // 新键已在列表里：去掉旧键（避免同名项）；否则原位替换成新键名
+        const hasNew = priority.some(
+          (other, otherIndex) =>
+            otherIndex !== index &&
+            String(other).trim().replace(/:$/, '').toLowerCase() === newLower
+        );
+        if (hasNew) priority.splice(index, 1);
+        else priority[index] = newKey;
+      }
+    }
+
+    void this.plugin.saveSettings();
+  }
+
+  /**
+   * 彻底移除属性时清掉配置里的引用：「要插入的键」条目、「属性显示名」映射、
+   * 优先级列表（确认弹窗里勾了「同时移除」才会走到这里；只清文档时配置全保留）。
+   */
+  private removeStandardReferences(key: string): void {
+    const lower = key.toLowerCase();
+
+    const ruleConfig = (this.plugin.settings.ruleConfigs['insert-yaml-attributes'] ??= {}) as
+      Record<string, unknown>;
+    const standardEntries = ((ruleConfig['text-to-insert'] ??= []) as YamlAttributeEntry[]);
+    for (let index = standardEntries.length - 1; index >= 0; index -= 1) {
+      if (standardEntries[index].key.toLowerCase() === lower) standardEntries.splice(index, 1);
+    }
+
+    const displayNames = ((ruleConfig['property-display-names'] ??= []) as PropertyDisplayNameEntry[]);
+    for (let index = displayNames.length - 1; index >= 0; index -= 1) {
+      if (displayNames[index].key.toLowerCase() === lower) displayNames.splice(index, 1);
+    }
+
+    const sortConfig = (this.plugin.settings.ruleConfigs['yaml-key-sort'] ??= {}) as
+      Record<string, unknown>;
+    const priority = sortConfig['yaml-key-priority-sort-order'];
+    if (Array.isArray(priority)) {
+      for (let index = priority.length - 1; index >= 0; index -= 1) {
+        const item = String(priority[index]).trim().replace(/:$/, '').toLowerCase();
+        if (item === lower) priority.splice(index, 1);
+      }
+    }
+
+    void this.plugin.saveSettings();
   }
 
   private rowHandlers(): PropertyRowHandlers {
@@ -1130,7 +1855,39 @@ export class PropertiesView extends ItemView {
   }
 
   private async changeType(key: string, type: PropertyRow['type']): Promise<void> {
+    // 先回写「要插入的键」的条目类型：标准键的条目类型在解析时优先于 types.json
+    // 登记，不同步的话重画又回到旧类型，这次改动等于白做
+    this.syncStandardEntryType(key, type);
     await assignPropertyType(this.app, key, type);
     this.scheduleRender(0);
+  }
+
+  /**
+   * 把类型改动回写「要插入的键」里的同名条目（若有）。
+   *
+   * 双向联动的另一半：设置页保存条目时会顺手 `assignPropertyType` 登记
+   * types.json（见 `YamlAttributeOption`），这里补上反方向——属性页签里改的
+   * 类型也落回条目，设置页下次打开看到的就是最新值。
+   *
+   * 保留键跳过：类型由 Obsidian 写死，条目规整时也会被 `withFixedPropertyType`
+   * 拉回去，改了也是白改。无条目或类型未变时不动设置，避免无谓的落盘。
+   *
+   * @return {boolean} 条目类型是否真的更新了
+   */
+  private syncStandardEntryType(key: string, type: PropertyRow['type']): boolean {
+    if (isReservedPropertyKey(key)) return false;
+
+    const ruleConfig = (this.plugin.settings.ruleConfigs['insert-yaml-attributes'] ??= {}) as
+      Record<string, unknown>;
+    const standardEntries = ((ruleConfig['text-to-insert'] ??= []) as YamlAttributeEntry[]);
+    const entry = standardEntries.find(
+      (candidate) => candidate.key.toLowerCase() === key.toLowerCase()
+    );
+    if (!entry || entry.type === type) return false;
+
+    entry.type = type;
+    // saveSettings 内部防抖落盘，并同步 refreshPropertiesViews → 两个页签一起重画
+    void this.plugin.saveSettings();
+    return true;
   }
 }

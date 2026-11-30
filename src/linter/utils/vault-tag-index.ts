@@ -1,5 +1,6 @@
 import { App, getAllTags, type CachedMetadata, type TFile } from 'obsidian';
 import { rankVaultTags, type VaultTagStat } from './tag-rank';
+import type { BatchFileSnapshot } from './batch-history';
 import {
   applyTextEdits,
   offsetAtLineCol,
@@ -90,18 +91,24 @@ function hasInlineTag(cache: CachedMetadata, tagLower: string, includeSubtree: b
   return false;
 }
 
-/** 批量重命名的进度：targets 是按缓存挑出的笔记总数。 */
-export interface TagRenameProgress {
+/** 批量进度的计数（进度通知只需要这几个数，不携带快照）。 */
+export interface TagRenameProgressCounters {
   done: number;
   total: number;
   failed: number;
+}
+
+/** 批量进度的汇总：计数 + 逐篇全文快照（供批量历史撤回 / 重做）。 */
+export interface TagRenameProgress extends TagRenameProgressCounters {
+  /** 逐篇的全文前后快照（内容没变的笔记不进），供批量历史撤回 / 重做。 */
+  snapshots: BatchFileSnapshot[];
 }
 
 export interface TagRenameOptions {
   /** 子树重命名：`#old/x` 一并改成 `#new/x`（与 Tag Wrangler 的层级语义一致）。 */
   includeSubtree?: boolean;
   /** 每改完一篇笔记回调一次，供进度提示。 */
-  onProgress?: (progress: TagRenameProgress) => void;
+  onProgress?: (progress: TagRenameProgressCounters) => void;
 }
 
 /**
@@ -133,7 +140,7 @@ export async function renameVaultTag(
   // 只差大小写**不是**没改：那是「统一写法」的正经操作——匹配仍按大小写不敏感
   // 命中所有变体，改写统一成新写法。只有完全同名才是真正的无操作。
   if (!oldLower || !newTagClean || newTagClean === oldRaw) {
-    return { done: 0, total: 0, failed: 0 };
+    return { done: 0, total: 0, failed: 0, snapshots: [] };
   }
 
   const replacement = `#${newTagClean}`;
@@ -147,8 +154,12 @@ export async function renameVaultTag(
 
   let done = 0;
   let failed = 0;
+  const snapshots: BatchFileSnapshot[] = [];
 
   for (const { file, cache } of targets) {
+    // 全文快照：撤回 / 重做按文件整篇还原（行内 + frontmatter 一次覆盖）。
+    // before 在任何写入前取，after 在两段写都结束后取
+    const before = await app.vault.cachedRead(file);
     let fileFailed = false;
 
     if (hasInlineTag(cache, oldLower, includeSubtree)) {
@@ -214,12 +225,15 @@ export async function renameVaultTag(
       }
     }
 
+    const after = await app.vault.cachedRead(file);
+    if (after !== before) snapshots.push({ path: file.path, before, after });
+
     done += 1;
     if (fileFailed) failed += 1;
     onProgress?.({ done, total: targets.length, failed });
   }
 
-  return { done, total: targets.length, failed };
+  return { done, total: targets.length, failed, snapshots };
 }
 
 /**
@@ -245,7 +259,7 @@ export async function deleteVaultTag(
 	// includeSubtree 缺省 true：删除的层级语义与 Tag Wrangler 一致（删父连后代）
 	const { includeSubtree = true, onProgress } = options;
 	const oldLower = oldTag.trim().replace(/^#+/, '').toLowerCase();
-	if (!oldLower) return { done: 0, total: 0, failed: 0 };
+	if (!oldLower) return { done: 0, total: 0, failed: 0, snapshots: [] };
 
 	const targets: { file: TFile; cache: CachedMetadata }[] = [];
 	for (const file of app.vault.getMarkdownFiles()) {
@@ -256,8 +270,11 @@ export async function deleteVaultTag(
 
 	let done = 0;
 	let failed = 0;
+	const snapshots: BatchFileSnapshot[] = [];
 
 	for (const { file, cache } of targets) {
+		// 全文快照：撤回 / 重做按文件整篇还原（与 renameVaultTag 同一套约定）
+		const before = await app.vault.cachedRead(file);
 		let fileFailed = false;
 
 		if (hasInlineTag(cache, oldLower, includeSubtree)) {
@@ -311,10 +328,13 @@ export async function deleteVaultTag(
 			}
 		}
 
+		const after = await app.vault.cachedRead(file);
+		if (after !== before) snapshots.push({ path: file.path, before, after });
+
 		done += 1;
 		if (fileFailed) failed += 1;
 		onProgress?.({ done, total: targets.length, failed });
 	}
 
-	return { done, total: targets.length, failed };
+	return { done, total: targets.length, failed, snapshots };
 }

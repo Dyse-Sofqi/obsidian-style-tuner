@@ -126,7 +126,15 @@ export function isDateOnlyFormat(format: string): boolean {
   return !/[HhKkmsSxXZAa]/.test(withoutLiterals);
 }
 
-function resolvePropertyType(
+/**
+ * 一行属性的生效类型。
+ *
+ * 导出给「属性管理」页签复用：两处必须按同一套优先级解析，图标与类型菜单才不会
+ * 打架（文档页签看 `created` 是日期、管理页签却按未登记画成文本，就是各自解析的
+ * 后果）。`value` 只在一路都没命中时参与推断——管理页签没有单篇文档的值，传
+ * `undefined` 即可，推断结果落在「文本」。
+ */
+export function resolvePropertyType(
   key: string,
   configType: YamlPropertyType | null,
   hintType: YamlPropertyType | null,

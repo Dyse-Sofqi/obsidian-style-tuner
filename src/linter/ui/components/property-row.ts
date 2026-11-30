@@ -109,9 +109,9 @@ const KEY_TYPE_LABEL: Record<string, LanguageStringKey> = {
   tags: 'properties-view.type-tags',
 };
 
-function typeLabel(row: PropertyRow, type: YamlPropertyType): string {
+function typeLabel(key: string, type: YamlPropertyType): string {
   if (type === 'list') {
-    const override = KEY_TYPE_LABEL[row.key.trim().toLowerCase()];
+    const override = KEY_TYPE_LABEL[key.trim().toLowerCase()];
     if (override) return getTextInLanguage(override);
   }
 
@@ -487,9 +487,18 @@ function buildReadOnlyValue(row: PropertyRow): HTMLElement {
  *
  * 图标与行首那个是同一套映射（`TYPE_ICON`），所以菜单里看到的图标和选完之后行上
  * 显示的图标不会打架。
+ *
+ * 「文档属性」与「属性管理」两个页签共用（导出）：入口参数只收键名与当前类型，
+ * 不要求调用方构造完整的行对象。保留键的防线在这里——`fixedPropertyTypeFor`
+ * 命中的键除固定类型外全部禁用，与核心属性面板一致。
  */
-function openTypeMenu(event: MouseEvent, row: PropertyRow, handlers: PropertyRowHandlers): void {
-  const fixedType = fixedPropertyTypeFor(row.key);
+export function openPropertyTypeMenu(
+  event: MouseEvent,
+  key: string,
+  currentType: YamlPropertyType,
+  onTypeChange: (key: string, type: YamlPropertyType) => void
+): void {
+  const fixedType = fixedPropertyTypeFor(key);
   const menu = new Menu();
 
   // 顺序按类型标识排（checkbox / date / datetime / list / number / text），
@@ -499,13 +508,13 @@ function openTypeMenu(event: MouseEvent, row: PropertyRow, handlers: PropertyRow
   for (const type of types) {
     menu.addItem((item) => {
       item
-        .setTitle(typeLabel(row, type))
+        .setTitle(typeLabel(key, type))
         .setIcon(TYPE_ICON[type])
-        .setChecked(row.type === type)
+        .setChecked(currentType === type)
         .setDisabled(!!fixedType && fixedType !== type)
         .onClick(() => {
-          if (type === row.type) return;
-          handlers.onTypeChange(row.key, type);
+          if (type === currentType) return;
+          onTypeChange(key, type);
         });
     });
   }
@@ -537,7 +546,7 @@ export function createPropertyRow(
   iconEl.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    openTypeMenu(event, row, handlers);
+    openPropertyTypeMenu(event, row.key, row.type, handlers.onTypeChange);
   });
   keyEl.appendChild(iconEl);
 
