@@ -1,36 +1,38 @@
+/* ------------------------------------------------------------
+   界面美化规则由 Style Tuner 插件自行维护（样式设置面板外观的唯一来源）。
+   请勿复制到 CSS 片段 / 主题 —— 两份并存会互相覆盖，造成旧值复活。
+   ------------------------------------------------------------ */
+
 /* ============================================================
-   Style Tuner interface beautification
-   —— Collapsible headings with per-level accent bars, tree
-      indentation lines, horizontal setting rows, full-width
-      usage, and modified-value highlighting (is-modified rows
-      are marked by the plugin itself since 1.0.1).
-   —— Applies to the Style Tuner settings pane / standalone view.
-   —— Requires Obsidian 1.5+ (color-mix fallbacks included).
+   Style Settings 插件界面美化
+   —— 可折叠标题层级化展示 + 设置项横向布局 + 充分利用页面宽度
+   —— 仅作用于 Style Settings 插件的设置界面（设置页 / 独立视图）
+   —— 建议 Obsidian 1.5+（color-mix 提供更细致的层级色阶）
    ============================================================ */
 
 :root {
-  /* Indentation width per nesting level of the settings tree */
+  /* 每嵌套一层树形缩进的宽度 */
   --ss-indent: 22px;
-  /* Target width of the settings modal while Style Tuner is active (96vw fallback on small screens) */
+  /* 打开 Style Settings 时，设置模态框的目标宽度（96vw 兜底小屏） */
   --ss-modal-width: min(1180px, 96vw);
-  /* Heading card radius */
+  /* 标题卡片圆角 */
   --ss-radius: 6px;
 }
 .style-settings-container {
   padding: 0;
 }
 /* ============================================================
-   0. Make full use of the page width
+   0. 充分利用页面宽度
    ============================================================ */
 
-/* Widen the settings modal while a Style Tuner heading is visible */
+/* 设置模态框在 Style Settings 标签页下加宽 */
 .modal.mod-settings:has(.style-settings-heading),
 .modal-settings:has(.style-settings-heading) {
   --modal-width: var(--ss-modal-width);
   --modal-max-width: var(--ss-modal-width);
 }
 
-/* Settings page content area takes the full available width */
+/* 设置页内容区占满可用宽度（不缩窄） */
 .modal-settings .vertical-tab-content-container,
 .modal.mod-settings .vertical-tab-content-container,
 .modal-settings .vertical-tab-content,
@@ -39,25 +41,7 @@
   max-width: 100%;
 }
 
-/* Reserve the vertical scrollbar gutter, so that the content width does not
-   change when the snippet list grows past the viewport. Without it the toolbar
-   row loses ~15px exactly when the scrollbar appears, which used to push the
-   appearance dropdowns onto a second row.
-   Scoped to Style Tuner's own panel (and its own view) only. */
-.modal-settings .vertical-tab-content:has(.style-settings-panel),
-.modal.mod-settings .vertical-tab-content:has(.style-settings-panel) {
-  scrollbar-gutter: stable;
-}
-
-/* The standalone view is the plugin's own root: same gutter reservation, plus
-   a container-query context so the narrow-container rules below also apply
-   there (the settings modal gets one from Obsidian's .vertical-tab-content). */
-.view-content.style-settings-view {
-  scrollbar-gutter: stable;
-  container-type: inline-size;
-}
-
-/* The Style Tuner standalone view takes the full width too */
+/* Style Settings 独立视图模式同样占满 */
 .workspace-leaf-content[data-type="style-settings"] .view-content,
 .workspace-leaf-content[data-type="style-settings"] .view-content > div,
 .view-content .style-settings-container {
@@ -66,132 +50,218 @@
 }
 
 /* ============================================================
-   1. Tree lines: a vertical border on each nested container +
-      uniform indentation, so hierarchy is obvious at a glance
+   1. 层级树线：每个子容器左侧一条竖线 + 统一缩进
+      容器层层嵌套 → 缩进与竖线逐级右移，层级一目了然
    ============================================================ */
 
 .style-settings-heading + .style-settings-container {
-  /* Override the plugin default that only level=0 gets 34px */
+  /* 覆盖插件默认只对 level=0 加 34px 的特例 */
   padding-left: var(--ss-indent) !important;
   margin-left: 0;
   border-left: 1px solid var(--background-modifier-border);
 }
 
-/* Tighten bottom margin while collapsed so the tree line ends cleanly */
+/* 折叠状态下收紧底边距，竖线端点不悬空 */
 .style-settings-heading.is-collapsed {
   margin-bottom: 0 !important;
 }
 
-/* Neutralize the plugin's -17px indicator offset on level-0 containers */
+/* 中和插件对一级容器内指示器的 -17px 负外边距（原为配合 34px 缩进） */
 .style-settings-heading[data-level="0"] + .style-settings-container .style-settings-collapse-indicator {
   margin-left: 0 !important;
 }
 
 /* ============================================================
-   2. Collapsible headings
-   —— data-level marks the depth: 0 = theme/plugin, 1 = group,
-      2+ = subgroups. The left accent bar of a heading shares its
-      x position with the tree line below it, forming a continuous
-      node-to-branch hierarchy.
+   2. 可折叠标题
+   —— data-level 属性表明层级：0 = 主题/插件名，1 = 分组，2+ = 子分组
+   —— 标题左侧竖条与其正下方子容器的树线处于同一 x 坐标，
+      形成「节点 → 分支线」的连续层级结构
+   —— 一级标题保留渐变底卡；子层级用淡化的次级底色，配合收紧的
+      垂直间距，在保留层级辨识度的前提下减弱密集条纹的视觉对比
    ============================================================ */
 
 .style-settings-heading {
+  /* 竖条厚度全层级统一（3px）；各 data-level 只覆盖颜色，不再改宽度 */
   --ss-bar-w: 3px;
   --ss-bar-c: var(--text-accent);
+  /* 字体、颜色、字重复用主题层级规范（--hN-font / --hN-color / --hN-weight，
+     由各 data-level 规则覆盖）；字号/行高保留面板自己的紧凑值，不跟随主题标题。
+     只在此定义变量、不在 heading 上应用字号，避免 em 在父子两级重复放大；
+     实际应用在 .setting-item-name 上。 */
+  --ss-font: inherit;
+  --ss-color: var(--text-normal);
+  --ss-size: 1em;
+  --ss-weight: 500;
+  --ss-lh: 1.35;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 10px 0px 0px !important;
-  padding: 6px 10px !important;
-  border: none !important; /* override the plugin's bottom border and 18px margin */
-  /* Fallback color when color-mix is unavailable */
-  border-left: var(--ss-bar-w) solid var(--text-accent) !important;
-  border-left-color: var(--ss-bar-c) !important;
+  /* 收紧垂直间距：标题与标题、标题与设置项之间都更紧凑 */
+  position: relative;
+  margin: 3px 0px 0px !important;
+  padding: 3px 10px !important;
+  /* 用 padding-left 为伪元素竖条留位（原 border-left 占位） */
+  padding-left: calc(10px + var(--ss-bar-w)) !important;
+  border: none !important; /* 覆盖插件的下边框与 18px 底边距 */
   border-radius: var(--ss-radius);
-  /* Neutral card background for sub-headings (level-0 gets a gradient below) */
-  background: var(--background-secondary);
+  /* 全层级统一的中性灰渐隐底：左深右浅（45% → 12%），不与强调色挂钩。
+     标题字体颜色已复用主题的 --hN-color，用中性底可避免与 H1 红等强调色撞色。 */
+  background: color-mix(in srgb, var(--background-secondary) 45%, var(--background-primary));
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--background-secondary) 45%, var(--background-primary)),
+    color-mix(in srgb, var(--background-secondary) 12%, var(--background-primary))
+  );
   cursor: pointer;
   transition: background 0.15s ease;
 }
 
-.style-settings-heading:hover {
-  background: var(--background-modifier-hover);
+/* 全层级统一条宽：显式声明可防止其他样式表按层级覆盖。 */
+.style-settings-heading[data-level] {
+  --ss-bar-w: 3px;
 }
 
-/* ---- Per-level differences: bar width / color / font size / weight ---- */
-
-/* Level 0 (theme/plugin): thickest accent bar + gradient card + large font */
-.style-settings-heading[data-level="0"] {
-  --ss-bar-w: 5px;
-  --ss-bar-c: color-mix(in srgb, var(--text-accent) 88%, var(--text-faint));
-  font-size: 1.06em;
-  font-weight: 700;
-  margin: 10px 0 5px !important;
-  padding: 6px !important;
-  border-radius: var(--ss-radius);
-  background: var(--background-modifier-hover); /* fallback for older versions */
+/* 紫色标签头：贴在卡片左缘的一段平直竖条。
+   要点：元素宽度取 --ss-radius（与卡片圆角半径相同），圆角也取同值，
+   这样外缘圆弧与卡片轮廓完全重合，不会把标签左上角/左下角撑成直角；
+   再用渐变只让左侧 --ss-bar-w 上色、右侧透明，竖条内侧因此保持平直，
+   不会像 border-left 被圆角削成括号形。 */
+.style-settings-heading::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--ss-radius);
+  border-radius: var(--ss-radius) 0 0 var(--ss-radius);
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--text-accent) 14%, transparent),
-    color-mix(in srgb, var(--text-accent) 3%, transparent)
+    var(--ss-bar-c) var(--ss-bar-w),
+    transparent var(--ss-bar-w)
+  );
+  pointer-events: none;
+}
+
+/* 悬停/聚焦：全层级同色系加深，保持渐隐形式 */
+.style-settings-heading:hover,
+.style-settings-heading:focus-visible {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--background-secondary) 70%, var(--background-primary)),
+    color-mix(in srgb, var(--background-secondary) 30%, var(--background-primary))
+  );
+}
+
+/* ---- 各级标题差异化：条色 / 字体 / 颜色 / 字重 ----
+   竖条厚度与背景渐变全层级统一（见基础规则），各层只区分条色与字体规范。
+   字体、颜色、字重复用主题标题层级变量
+   （--hN-font / --hN-color / --hN-weight）；
+   仅字号/行高保留面板自身的紧凑层级值。
+   层级映射：设置面板 0/1/2/3/4/5/6 → 笔记 H1/H2/H3/H4/H5/H5/H6。
+   --h4/h5/h6-font 与 --h2/h5/h6-color 主题可能未注入，用 inherit / text-normal 回退。 */
+
+/* 一级标题（主题/插件）：H1 字体，背景沿用基础规则的中性灰渐隐 */
+.style-settings-heading[data-level="0"] {
+  --ss-bar-c: color-mix(in srgb, var(--text-accent) 88%, var(--text-faint));
+  --ss-font: var(--h1-font, inherit);
+  --ss-color: var(--h1-color, var(--text-normal));
+  --ss-weight: var(--h1-weight, 700);
+  --ss-size: 1.06em;
+  --ss-lh: 1.35;
+  margin: 8px 0 2px !important;
+  padding: 5px !important;
+  padding-left: calc(5px + var(--ss-bar-w)) !important;
+  border-radius: var(--ss-radius);
+  /* 一级与子层级共用同一套中性灰渐隐：既统一底色，
+     也避免与复用主题的 H1 字体颜色撞色。 */
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--background-secondary) 45%, var(--background-primary)),
+    color-mix(in srgb, var(--background-secondary) 12%, var(--background-primary))
   );
 }
 
 .style-settings-heading[data-level="0"]:first-child {
-  margin-top: 8px !important;
+  margin-top: 6px !important;
 }
 
-.style-settings-heading[data-level="0"]:hover {
+/* 一级悬停与全层级保持一致的加深幅度。 */
+.style-settings-heading[data-level="0"]:hover,
+.style-settings-heading[data-level="0"]:focus-visible {
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--text-accent) 24%, transparent),
-    color-mix(in srgb, var(--text-accent) 8%, transparent)
+    color-mix(in srgb, var(--background-secondary) 70%, var(--background-primary)),
+    color-mix(in srgb, var(--background-secondary) 30%, var(--background-primary))
   );
 }
 
-/* Level 1 (group) */
+/* 二级标题（分组）→ H2 */
 .style-settings-heading[data-level="1"] {
-  --ss-bar-w: 4px;
   --ss-bar-c: color-mix(in srgb, var(--text-accent) 62%, var(--text-faint));
-  font-size: 1em;
-  font-weight: 600;
+  --ss-font: var(--h2-font, inherit);
+  --ss-color: var(--h2-color, var(--text-normal));
+  --ss-weight: var(--h2-weight, 600);
+  --ss-size: 1em;
+  --ss-lh: 1.35;
 }
 
-/* Level 2 (subgroup) */
+/* 三级标题（子分组）→ H3 */
 .style-settings-heading[data-level="2"] {
-  --ss-bar-w: 3px;
   --ss-bar-c: color-mix(in srgb, var(--text-accent) 44%, var(--text-faint));
-  font-size: 0.96em;
-  font-weight: 600;
+  --ss-font: var(--h3-font, inherit);
+  --ss-color: var(--h3-color, var(--text-normal));
+  --ss-weight: var(--h3-weight, 600);
+  --ss-size: 0.96em;
+  --ss-lh: 1.35;
 }
 
-/* Level 3 */
+/* 四级标题 → H4 */
 .style-settings-heading[data-level="3"] {
-  --ss-bar-w: 2px;
   --ss-bar-c: color-mix(in srgb, var(--text-accent) 32%, var(--text-faint));
-  font-size: 0.93em;
-  font-weight: 600;
-  padding-top: 7px !important;
-  padding-bottom: 7px !important;
+  --ss-font: var(--h4-font, inherit);
+  --ss-color: var(--h4-color, var(--text-normal));
+  --ss-weight: var(--h4-weight, 600);
+  --ss-size: 0.93em;
+  --ss-lh: 1.35;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
 }
 
-/* Deeper levels: uniformly subdued */
+/* 五级标题 → H5 */
 .style-settings-heading[data-level="4"],
-.style-settings-heading[data-level="5"],
-.style-settings-heading[data-level="6"] {
-  --ss-bar-w: 2px;
+.style-settings-heading[data-level="5"] {
   --ss-bar-c: color-mix(in srgb, var(--text-accent) 24%, var(--text-faint));
-  font-size: 0.92em;
-  font-weight: 500;
-  padding-top: 7px !important;
-  padding-bottom: 7px !important;
+  --ss-font: var(--h5-font, inherit);
+  --ss-color: var(--h5-color, var(--text-normal));
+  --ss-weight: var(--h5-weight, 500);
+  --ss-size: 0.92em;
+  --ss-lh: 1.35;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
 }
 
-/* ---- Heading title and description ---- */
+/* 六级标题 → H6 */
+.style-settings-heading[data-level="6"] {
+  --ss-bar-c: color-mix(in srgb, var(--text-accent) 24%, var(--text-faint));
+  --ss-font: var(--h6-font, inherit);
+  --ss-color: var(--h6-color, var(--text-normal));
+  --ss-weight: var(--h6-weight, 500);
+  --ss-size: 0.92em;
+  --ss-lh: 1.35;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+
+/* ---- 标题文字与描述 ---- */
 
 .style-settings-heading .setting-item-name {
-  line-height: 1.35;
+  /* 官方规则在此元素上写死了字号/字重，需显式用层级变量覆盖 */
+  font-family: var(--ss-font);
+  color: var(--ss-color);
+  font-size: var(--ss-size) !important;
+  font-weight: var(--ss-weight) !important;
+  line-height: var(--ss-lh) !important;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -203,7 +273,7 @@
   margin-top: 3px;
 }
 
-/* ---- Collapse indicator (triangle) ---- */
+/* ---- 折叠指示器（三角） ---- */
 
 .style-settings-collapse-indicator {
   color: var(--text-accent) !important;
@@ -219,13 +289,13 @@
   opacity: 1;
 }
 
-/* Filter result count */
+/* 搜索结果计数 */
 .style-settings-filter-result-count {
   font-size: 0.82em;
   color: var(--text-accent);
 }
 
-/* ---- Heading action buttons (reset/export): subdued, shown on hover ---- */
+/* ---- 标题右侧操作按钮（重置/导出）：常驻弱化，悬停/聚焦时显现 ---- */
 
 .style-settings-heading .setting-item-control {
   flex: 0 0 auto;
@@ -233,16 +303,16 @@
   transition: opacity 0.15s ease;
 }
 
-.style-settings-heading:hover .setting-item-control {
+.style-settings-heading:hover .setting-item-control,
+.style-settings-heading .setting-item-control:focus-within {
   opacity: 1;
 }
 
 /* ============================================================
-   3. Setting rows: info on the left, control on the right,
-      spanning the full page width
+   3. 设置项：信息在左、控件在右，横向铺满页面宽度
    ============================================================ */
 
-/* Regular setting rows (overrides the plugin's vertical layout in view mode) */
+/* 普通设置行（覆盖插件在 view 模式下默认的纵向排布） */
 .view-content .style-settings-container .setting-item:not(.setting-item-heading),
 .style-settings-container .setting-item:not(.setting-item-heading) {
   display: flex !important;
@@ -255,7 +325,7 @@
   margin: 8px 0px 0px;
 }
 
-/* info-text rows: no divider, keep them light */
+/* 仅展示文本的 info-text 行：不加分隔线，保持轻盈 */
 .style-settings-container .setting-item.style-settings-info-text {
   border-bottom: none;
   padding: 7px 2px 7px 6px;
@@ -278,21 +348,21 @@
 .style-settings-container .setting-item:not(.setting-item-heading) .setting-item-control {
   flex: 0 1 auto;
   display: flex;
-  /* nowrap: after text inputs stretch, reset/extra buttons stay on the same row */
+  /* nowrap：文本框伸展后，重置/额外按钮保持在同一行，不再被挤到下一行 */
   flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  /* Override the plugin's view-mode padding-top: 0.5em */
+  /* 覆盖插件 view 模式下的 padding-top: 0.5em */
   padding-top: 0 !important;
 }
 
-/* Reset/extra buttons never compress, always sit right of the input */
+/* 重置/额外按钮不参与压缩，永远跟在输入框右侧 */
 .style-settings-container .setting-item-control .extra-setting-button {
   flex: 0 0 auto;
 }
 
-/* ---- Text inputs: double width, stretch to fill remaining space ---- */
+/* ---- 文本框：加宽一倍并自动伸展，充分利用剩余宽度 ---- */
 
 .style-settings-container .setting-item:not(.setting-item-heading) .setting-item-control input[type="text"] {
   width: auto !important;
@@ -300,7 +370,7 @@
   min-width: 300px;
 }
 
-/* ---- Light/dark themed color pickers: horizontal layout ---- */
+/* ---- 亮/暗两套取色器（themed color）：横向排布 ---- */
 
 .style-settings-container .themed-color-wrapper {
   flex-direction: row !important;
@@ -309,11 +379,11 @@
 }
 
 .style-settings-container .themed-color-wrapper > div {
-  /* Override the plugin's stacked margin-top: 6px */
+  /* 覆盖插件纵向堆叠的 margin-top: 6px */
   margin: 0 !important;
 }
 
-/* ---- Slider + number input on one line ---- */
+/* ---- 滑块 + 数值输入同行 ---- */
 
 .style-settings-container .setting-item-control:has(.slider-container) .slider-container {
   min-width: 220px;
@@ -321,12 +391,12 @@
 }
 
 /* ============================================================
-   5. Modified-value highlight (value differs from default)
-   —— The plugin marks rows with `is-modified` since 1.0.1.
-      Resetting a value removes the class and restores styling.
+   5. 已自定义值高亮（值 ≠ 默认值 → 背景差异，一眼识别）
+   —— 依赖插件 main.js 注入的 is-modified 状态标记（见同目录）
+   —— 点击重置后值恢复默认 → is-modified 移除 → 背景自动还原
    ============================================================ */
 
-/* Text / number / dropdown: accent-tinted background + accent border */
+/* 文本框 / 数字框 / 下拉框：强调色淡底 + 强调色边框 */
 .style-settings-container .setting-item:not(.setting-item-heading).is-modified
   > .setting-item-control
   input[type="text"],
@@ -340,7 +410,7 @@
   border-color: var(--text-accent);
 }
 
-/* "Modified" dot before the setting name */
+/* 名称左侧的「已改」圆点标记 */
 .style-settings-container .setting-item:not(.setting-item-heading).is-modified
   > .setting-item-info
   .setting-item-name::before {
@@ -354,7 +424,7 @@
   vertical-align: 2px;
 }
 
-/* Highlight the reset button while a custom value is stored */
+/* 自定义值时重置按钮一并高亮，提示可一键还原 */
 .style-settings-container .setting-item:not(.setting-item-heading).is-modified
   .setting-item-control
   .extra-setting-button {
@@ -363,7 +433,7 @@
 }
 
 /* ============================================================
-   4. Narrow screens (mobile / narrow windows)
+   4. 窄屏适配（移动端 / 窄窗口）
    ============================================================ */
 
 @media (max-width: 720px) {
@@ -379,7 +449,7 @@
 
   .style-settings-container .setting-item:not(.setting-item-heading) .setting-item-control {
     justify-content: flex-start;
-    /* Restore wrapping on narrow screens to avoid fixed-width overflow */
+    /* 窄屏恢复换行，避免固定宽度溢出 */
     flex-wrap: wrap;
   }
 
