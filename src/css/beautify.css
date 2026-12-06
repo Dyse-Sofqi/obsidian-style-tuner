@@ -672,3 +672,56 @@
   background: var(--background-modifier-hover);
   border-color: var(--background-modifier-border-hover);
 }
+
+/* ============================================================
+   Option focus（样式设置列表末尾的开关行）
+   —— 样式设置里的标题层级可折叠（列表伸缩）。开启选项聚焦后，
+      展开一个标题会自动折叠其余无关标题，只留当前项与它的
+      上级链（逻辑见 src/settingsView/HeadingFocus.ts）。
+   —— 这一行排在所有区块之后；搜索过滤期间隐藏（此时展开与否
+      由搜索结果接管）。
+   ============================================================ */
+.style-settings-focus-option {
+  margin-top: 4px;
+}
+.style-settings-focus-option.is-hidden {
+  display: none;
+}
+/* 末尾这一行下面没有同级设置行了，去掉分隔线，避免底部多出一条悬空的线 */
+.style-settings-focus-option .setting-item {
+  border-bottom: none;
+}
+
+/* ============================================================
+   X. 面板主体：隐藏纵向滚动轴
+   —— 内容过长时 Obsidian 会在滚动容器右侧加一条竖滚动轴。轴在 Windows
+      上占布局宽度：一出现，铺满宽度的卡片就整体变窄（观感上像被往左挤），
+      进出滚动状态时布局还会抖一下。
+   —— 这里只去掉轴的显示与占位，滚动能力保留（滚轮 / 触控板 / 方向键 /
+      PageUp·PageDown 照旧）。
+   —— 设置页里滚动的是 .vertical-tab-content，而面板自身的容器就挂着
+      .style-settings-panel；独立视图里是 .view-content。个别版本的滚动
+      落在 .vertical-tab-content-container 上，一并覆盖。
+   ============================================================ */
+.style-settings-panel,
+.modal.mod-settings .vertical-tab-content-container:has(.style-settings-panel),
+.modal-settings .vertical-tab-content-container:has(.style-settings-panel),
+.workspace-leaf-content[data-type="style-settings"] .view-content {
+  /* 标准属性（Chromium 121+ 生效）：轴不再绘制，也不再占宽 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  /* 轴已隐藏，不必再为它预留宽度，否则右侧留一条空白 */
+  scrollbar-gutter: auto;
+}
+
+.style-settings-panel::-webkit-scrollbar,
+.modal.mod-settings
+  .vertical-tab-content-container:has(.style-settings-panel)::-webkit-scrollbar,
+.modal-settings
+  .vertical-tab-content-container:has(.style-settings-panel)::-webkit-scrollbar,
+.workspace-leaf-content[data-type="style-settings"]
+  .view-content::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}

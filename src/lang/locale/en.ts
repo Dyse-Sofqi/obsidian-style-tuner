@@ -12,10 +12,13 @@ export const en = {
 		'Style settings configured by theme and plugin authors will show up here. You can also create your own configuration by creating a CSS snippet in your vault. ',
 	'Click here for details and examples.':
 		'Click here for details and examples.',
-	'Import': 'Import',
-	'Export': 'Export',
+	Import: 'Import',
+	Export: 'Export',
 	'All settings': 'All settings',
 	'Search Style Tuner...': 'Search Style Tuner...',
+	'Option focus': 'Option focus',
+	'When you expand a heading, unrelated headings fold automatically, leaving only the current option and its parent chain open. Not applied while searching.':
+		'When you expand a heading, unrelated headings fold automatically, leaving only the current option and its parent chain open. Not applied while searching.',
 
 	// Errors
 	'missing default light value, or value is not in a valid color format':
@@ -32,7 +35,7 @@ export const en = {
 	'Copied to clipboard': 'Copied to clipboard',
 	'Copy to clipboard failed':
 		'Copy failed, text selected — press Ctrl+C to copy manually',
-	'Download': 'Download',
+	Download: 'Download',
 
 	// Import modal
 	'Import style setting': 'Import style setting',
@@ -44,17 +47,17 @@ export const en = {
 		'Error importing style settings: config is empty',
 	'Import from file': 'Import from file',
 	'Paste config here...': 'Paste config here...',
-	'Save': 'Save',
+	Save: 'Save',
 
 	// Export modal section picker
-	'Sections': 'Sections',
+	Sections: 'Sections',
 	'All customized values of the checked sections.':
 		'All customized values of the checked sections.',
 	'Uncheck all': 'Uncheck all',
 	'Check all': 'Check all',
 	'Only checked sections are included in the exported configuration.':
 		'Only checked sections are included in the exported configuration.',
-	'Active': 'Active',
+	Active: 'Active',
 	'Source disabled': 'Source disabled',
 	'{{checked}} of {{total}} selected': '{{checked}} of {{total}} selected',
 
@@ -76,23 +79,23 @@ export const en = {
 	'Content Rules': 'Content Rules',
 	'Blank-line Rules': 'Blank-line Rules',
 	'Custom Rules': 'Custom Rules',
-	'Format': 'Formatting',
-	'Delete': 'Delete',
+	Format: 'Formatting',
+	Delete: 'Delete',
 	'Move up': 'Move up',
 	'Move down': 'Move down',
 	'Drag to reorder': 'Drag to reorder',
 	'CSS Snippets': 'CSS Snippets',
 	'Color mode': 'Color mode',
-	'Theme': 'Theme',
+	Theme: 'Theme',
 	'Default theme': 'Default theme',
-	'System': 'System',
-	'Light': 'Light',
-	'Dark': 'Dark',
+	System: 'System',
+	Light: 'Light',
+	Dark: 'Dark',
 	'{{count}} CSS snippets': '{{count}} CSS snippets',
 	'No CSS snippets found': 'No CSS snippets found',
 	'Add CSS files to the snippets folder of your vault to manage them here. ':
 		'Add CSS files to the snippets folder of your vault to manage them here. ',
-	'Refresh': 'Refresh',
+	Refresh: 'Refresh',
 	'Open snippets folder': 'Open snippets folder',
 	'Failed to open the snippets folder': 'Failed to open the snippets folder',
 	'Failed to change appearance': 'Failed to change appearance',

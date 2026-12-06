@@ -40,7 +40,28 @@ export default class CSSSettingsPlugin extends Plugin {
 	lightEl: HTMLElement;
 	darkEl: HTMLElement;
 
+	/**
+	 * 样式设置的「选项聚焦」：展开一个标题层级时，自动折叠其余无关标题，
+	 * 只保留当前项与它的祖先链 / 子孙（取自 MDRazor 列表的选项聚焦）。
+	 *
+	 * 纯界面偏好，默认开启；存 localStorage（`saveLocalStorage` 按库隔离）
+	 * 而不进 data.json —— 那里的键都是 `区块@@设置` 形式，混进界面偏好会被
+	 * 导出与区块统计当成一个假区块。
+	 */
+	focusHeadings = true;
+
+	/** 选项聚焦偏好键（按库隔离的 localStorage 键）。 */
+	private static readonly FOCUS_HEADINGS_KEY = 'style-tuner-focus-headings';
+
+	/** 写入选项聚焦偏好并落盘；面板在每次聚焦动作时现读，无需重渲染。 */
+	setFocusHeadings(value: boolean): void {
+		this.focusHeadings = value;
+		this.app.saveLocalStorage(CSSSettingsPlugin.FOCUS_HEADINGS_KEY, value);
+	}
+
 	async onload() {
+		this.focusHeadings =
+			this.app.loadLocalStorage(CSSSettingsPlugin.FOCUS_HEADINGS_KEY) !== false;
 		this.settingsManager = new CSSSettingsManager(this);
 		this.appearanceManager = new AppearanceManager(this.app);
 
@@ -201,16 +222,15 @@ export default class CSSSettingsPlugin extends Plugin {
 								? `<code>${escapeHtml(variableName)}</code>`
 								: '';
 
-							const settingsSearchResource: SettingsSeachResource =
-								{
-									tab: 'style-tuner',
-									name: 'Style Tuner',
-									text: getTitle(x) ?? '',
-									desc:
-										description +
-										(description && variableHint ? ' ' : '') +
-										variableHint,
-								};
+							const settingsSearchResource: SettingsSeachResource = {
+								tab: 'style-tuner',
+								name: 'Style Tuner',
+								text: getTitle(x) ?? '',
+								desc:
+									description +
+									(description && variableHint ? ' ' : '') +
+									variableHint,
+							};
 							return settingsSearchResource;
 						})
 					);
@@ -268,28 +288,28 @@ export default class CSSSettingsPlugin extends Plugin {
 
 				try {
 					const str = match[1].trim();
-				const result = this.parseCSSSettings(str, name);
+					const result = this.parseCSSSettings(str, name);
 
-				if (result && result.parsed) {
-					const { parsed, warnings } = result;
-					if (
-						parsed.name &&
-						parsed.id &&
-						parsed.settings &&
-						parsed.settings.length
-					) {
-						this.settingsList.push(parsed);
-						for (const warning of warnings) {
-							this.errorList.push({
-								name,
-								error: `[${warning.code}] ${warning.message}`,
-							});
+					if (result && result.parsed) {
+						const { parsed, warnings } = result;
+						if (
+							parsed.name &&
+							parsed.id &&
+							parsed.settings &&
+							parsed.settings.length
+						) {
+							this.settingsList.push(parsed);
+							for (const warning of warnings) {
+								this.errorList.push({
+									name,
+									error: `[${warning.code}] ${warning.message}`,
+								});
+							}
 						}
 					}
+				} catch (e) {
+					this.errorList.push({ name, error: `${e}` });
 				}
-			} catch (e) {
-				this.errorList.push({ name, error: `${e}` });
-			}
 			} while ((match = settingRegExp.exec(text)) !== null);
 		}
 	}

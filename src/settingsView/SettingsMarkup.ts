@@ -1,6 +1,7 @@
 import { CSSSetting, ParsedCSSSettings } from '../SettingHandlers';
 import { ErrorList } from '../Utils';
 import { t } from '../lang/helpers';
+import { HeadingFocusController } from './HeadingFocus';
 import { ExportSectionOption } from '../ExportModal';
 import { ThemeInfo, ThemeMode } from '../AppearanceManager';
 import CSSSettingsPlugin from '../main';
@@ -37,6 +38,10 @@ export class SettingsMarkup extends Component {
 	appearanceControlsEl: HTMLElement | null = null;
 	/** 刷新序号：并发刷新时丢弃过期结果 */
 	private controlsGeneration = 0;
+	/** 标题层级的选项聚焦控制器（整份面板共用；每次重建面板时重造一份） */
+	private headingFocus: HeadingFocusController | null = null;
+	/** 「选项聚焦」开关行（列表末尾；搜索过滤时隐藏） */
+	private focusOptionEl: HTMLElement | null = null;
 
 	constructor(
 		app: App,
@@ -204,6 +209,7 @@ export class SettingsMarkup extends Component {
 	cleanup() {
 		this.removeChildren();
 		this.settingsContainerEl?.empty();
+		this.focusOptionEl = null;
 	}
 
 	setSettings(settings: ParsedCSSSettings[], errorList: ErrorList) {
@@ -275,6 +281,10 @@ export class SettingsMarkup extends Component {
 
 		this.settingsContainerEl = containerEl.createDiv();
 		this.settingsComponentTrees = [];
+		// 选项聚焦：同一份面板里所有区块的标题共用一份控制器，跨区块也能聚焦
+		this.headingFocus = new HeadingFocusController(
+			() => this.plugin.focusHeadings && !this.filterString
+		);
 
 		for (const s of settings) {
 			const options: CSSSetting[] = [
@@ -300,6 +310,7 @@ export class SettingsMarkup extends Component {
 					sectionName: s.name,
 					settings: options,
 					settingsManager: plugin.settingsManager,
+					focusController: this.headingFocus ?? undefined,
 				});
 
 				this.addChild(settingsComponentTree);
@@ -308,6 +319,36 @@ export class SettingsMarkup extends Component {
 				console.error('Style Tuner | Failed to render section', e);
 			}
 		}
+
+		this.renderFocusOption();
+	}
+
+	/**
+	 * 「选项聚焦」开关：排在样式设置列表末尾（所有区块之后）的一行设置。
+	 *
+	 * 只影响面板的标题伸缩，与 CSS 设置值无关，所以不进 data.json（那里的键
+	 * 都是 `区块@@设置` 形式，混进界面偏好会被导出与区块统计当成假区块），
+	 * 走插件级的 localStorage 偏好（见 CSSSettingsPlugin#setFocusHeadings）。
+	 */
+	private renderFocusOption(): void {
+		const wrapper = this.settingsContainerEl.createDiv({
+			cls: 'style-settings-container style-settings-focus-option',
+		});
+
+		new Setting(wrapper)
+			.setName(t('Option focus'))
+			.setDesc(
+				t(
+					'When you expand a heading, unrelated headings fold automatically, leaving only the current option and its parent chain open. Not applied while searching.'
+				)
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.focusHeadings).onChange((value) => {
+					this.plugin.setFocusHeadings(value);
+				})
+			);
+
+		this.focusOptionEl = wrapper;
 	}
 
 	/**
@@ -395,6 +436,8 @@ export class SettingsMarkup extends Component {
 	 * Recursively filter all setting elements based on `filterString` and then re-renders.
 	 */
 	filter() {
+		// 搜索期间隐藏末尾的开关行：此时标题的展开 / 折叠由搜索结果接管
+		this.focusOptionEl?.toggleClass('is-hidden', true);
 		for (const settingsComponentTree of this.settingsComponentTrees) {
 			settingsComponentTree.filter(this.filterString);
 		}
@@ -404,6 +447,7 @@ export class SettingsMarkup extends Component {
 	 * Recursively clears the filter and then re-renders.
 	 */
 	clearFilter() {
+		this.focusOptionEl?.toggleClass('is-hidden', false);
 		for (const settingsComponentTree of this.settingsComponentTrees) {
 			settingsComponentTree.clearFilter();
 		}

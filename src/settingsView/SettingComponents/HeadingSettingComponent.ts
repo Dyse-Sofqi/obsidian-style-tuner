@@ -1,4 +1,5 @@
 import { CSSSetting, Heading } from '../../SettingHandlers';
+import type { HeadingFocusController } from '../HeadingFocus';
 import { getDescription, getTitle } from '../../Utils';
 import { t } from '../../lang/helpers';
 import { AbstractSettingComponent } from './AbstractSettingComponent';
@@ -125,6 +126,8 @@ export function buildSettingComponentTree(opts: {
 	sectionName: string;
 	settings: CSSSetting[];
 	settingsManager: CSSSettingsManager;
+	/** 面板级「选项聚焦」控制器（同一面板的所有区块共用一份）。 */
+	focusController?: HeadingFocusController;
 }): HeadingSettingComponent {
 	const {
 		containerEl,
@@ -133,6 +136,7 @@ export function buildSettingComponentTree(opts: {
 		settings,
 		settingsManager,
 		sectionName,
+		focusController,
 	} = opts;
 
 	const root: HeadingSettingComponent = new HeadingSettingComponent(
@@ -141,7 +145,8 @@ export function buildSettingComponentTree(opts: {
 		sectionName,
 		settings[0],
 		settingsManager,
-		isView
+		isView,
+		focusController
 	);
 
 	let currentHeading: HeadingSettingComponent = root;
@@ -195,9 +200,37 @@ export class HeadingSettingComponent extends AbstractSettingComponent {
 	filterMode: boolean = false;
 	filterResultCount: number = 0;
 	resultsEl: HTMLElement;
+	/**
+	 * 选项聚焦控制器（整个面板共用一份）。子标题从父标题继承，
+	 * 因此只有根标题需要外部传入。
+	 */
+	focusController?: HeadingFocusController;
+
+	constructor(
+		parent: AbstractSettingComponent | HTMLElement,
+		sectionId: string,
+		sectionName: string,
+		setting: CSSSetting,
+		settingsManager: CSSSettingsManager,
+		isView: boolean,
+		focusController?: HeadingFocusController
+	) {
+		super(parent, sectionId, sectionName, setting, settingsManager, isView);
+		this.focusController =
+			focusController ??
+			(parent instanceof HeadingSettingComponent
+				? parent.focusController
+				: undefined);
+	}
+
+	/** 上一级标题；根标题（父节点是容器元素）为 null。 */
+	get headingParent(): HeadingSettingComponent | null {
+		return this.parent instanceof HeadingSettingComponent ? this.parent : null;
+	}
 
 	render(): void {
 		if (!this.containerEl) return;
+		this.focusController?.register(this);
 		const title = getTitle(this.setting);
 		const description = getDescription(this.setting);
 
@@ -239,6 +272,7 @@ export class HeadingSettingComponent extends AbstractSettingComponent {
 	}
 
 	destroy(): void {
+		this.focusController?.unregister(this);
 		this.removeChildren();
 		this.settingEl?.settingEl.remove();
 		this.childEl?.remove();
@@ -311,8 +345,31 @@ export class HeadingSettingComponent extends AbstractSettingComponent {
 		}
 	}
 
+	/**
+	 * 点击标题栏：展开 / 折叠。
+	 *
+	 * 展开时先交给选项聚焦（开启时折叠旁系标题、只留当前项与它的祖先链 /
+	 * 子孙）；聚焦未开启或搜索过滤中不介入，随后照常展开。
+	 */
 	private toggleVisible() {
-		this.setCollapsed(!this.setting.collapsed);
+		if (!this.setting.collapsed) {
+			this.setCollapsed(true);
+			return;
+		}
+		this.focusController?.focus(this);
+		if (this.setting.collapsed) {
+			this.setCollapsed(false);
+		}
+	}
+
+	/** 展开（选项聚焦与点击展开共用同一条路径）。 */
+	expand(): void {
+		if (this.setting.collapsed) this.setCollapsed(false);
+	}
+
+	/** 折叠（选项聚焦折叠旁系标题时使用）。 */
+	collapse(): void {
+		if (!this.setting.collapsed) this.setCollapsed(true);
 	}
 
 	private setCollapsed(collapsed: boolean) {
