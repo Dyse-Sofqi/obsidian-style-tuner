@@ -3,7 +3,7 @@ import { IgnoreType, TextRange } from './ignore-types';
 import { inCanonicalOrder, projectionTokenFor } from './ignore-type-metadata';
 import { DocumentProjection, ProjectionReplacement } from './document-projection';
 import { getPositions, MDAstTypes } from './mdast';
-import { textReplacement } from './strings';
+import { pushAll, textReplacement } from './strings';
 import { getTextInLanguage } from '../lang/helpers';
 
 /**
@@ -406,7 +406,7 @@ export class LintContext {
         this.cacheSize += 256 + 64 * rangesForType.length;
       }
 
-      ranges.push(...rangesForType);
+      pushAll(ranges, rangesForType);
     }
 
     const protectedRanges = new ProtectedRanges(ranges, this, ignoreTypes);

@@ -52,6 +52,22 @@ export function replaceTextRanges(str: string, replacements: textReplacement[]):
 }
 
 /**
+ * Appends every item of `items` to `target`.
+ *
+ * `target.push(...items)` passes each item as a separate argument, and engines cap how many
+ * arguments a call may take (roughly 125k here). A rule matching a large file finds more than
+ * that many matches and the spread then throws "Maximum call stack size exceeded", which says
+ * nothing about the actual problem. Appending one at a time has no such limit.
+ * @param {T[]} target The array to append to
+ * @param {readonly T[]} items The items to append
+ */
+export function pushAll<T>(target: T[], items: readonly T[]): void {
+  for (const item of items) {
+    target.push(item);
+  }
+}
+
+/**
  * Replaces \r with nothing.
  * @param {string} text - Text to strip
  * @return {string} Stripped text

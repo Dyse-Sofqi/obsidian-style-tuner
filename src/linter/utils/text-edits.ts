@@ -1,5 +1,5 @@
 import DiffMatchPatch from 'diff-match-patch';
-import {replaceTextRanges, textReplacement} from './strings';
+import {pushAll, replaceTextRanges, textReplacement} from './strings';
 import {getTextInLanguage} from '../lang/helpers';
 
 const differ = new DiffMatchPatch();
@@ -87,9 +87,7 @@ function widenToSurroundingLines(text: string, edit: textReplacement): textRepla
   return {startIndex, endIndex: endIndex === -1 ? text.length : endIndex, value: ''};
 }
 
-function overlaps(one: textReplacement, other: textReplacement): boolean {
-  return one.startIndex <= other.endIndex && other.startIndex <= one.endIndex;
-}
+type widenedEdit = { startIndex: number, endIndex: number, isCandidate: boolean };
 
 /**
  * Adds a rule's changes to the changes already collected, if none of them are near each other.
@@ -99,18 +97,43 @@ function overlaps(one: textReplacement, other: textReplacement): boolean {
  * @return {boolean} Whether the changes were added
  */
 export function addEditsIfTheyDoNotClash(collected: textReplacement[], candidate: textReplacement[], text: string): boolean {
-  const widenedCandidate = candidate.map((edit) => widenToSurroundingLines(text, edit));
-  const widenedCollected = collected.map((edit) => widenToSurroundingLines(text, edit));
+  // A rule on a large file can report a hundred thousand changes or more, and comparing every one
+  // of them against every one already collected is quadratic: at that size it never finishes.
+  // Walking both sets once, sorted by where each change starts, answers the same question
+  // without the pair-by-pair comparison. A change only overlaps one from the other set if it
+  // starts at or before the furthest end of that set reached so far.
+  const widened: widenedEdit[] = [];
+  for (const edit of collected) {
+    widened.push({...widenToSurroundingLines(text, edit), isCandidate: false});
+  }
 
-  for (const edit of widenedCandidate) {
-    for (const existing of widenedCollected) {
-      if (overlaps(edit, existing)) {
+  for (const edit of candidate) {
+    widened.push({...widenToSurroundingLines(text, edit), isCandidate: true});
+  }
+
+  widened.sort((a, b) => a.startIndex - b.startIndex);
+
+  let furthestCollectedEnd = -1;
+  let furthestCandidateEnd = -1;
+  for (const edit of widened) {
+    if (edit.isCandidate) {
+      if (edit.startIndex <= furthestCollectedEnd) {
         return false;
       }
+
+      furthestCandidateEnd = Math.max(furthestCandidateEnd, edit.endIndex);
+    } else {
+      if (edit.startIndex <= furthestCandidateEnd) {
+        return false;
+      }
+
+      furthestCollectedEnd = Math.max(furthestCollectedEnd, edit.endIndex);
     }
   }
 
-  collected.push(...candidate);
+  // A single rule on a large file can change more places than a call may take arguments, so the
+  // candidate changes are appended rather than spread.
+  pushAll(collected, candidate);
   collected.sort((a, b) => a.startIndex - b.startIndex || a.endIndex - b.endIndex);
 
   return true;

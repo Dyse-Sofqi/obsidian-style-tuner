@@ -5,7 +5,7 @@ import dedent from 'ts-dedent';
 import {getListItemTextPositions} from '../utils/mdast';
 import {collectUnprotectedRegexReplacements, ProtectedRanges} from '../utils/protected-ranges';
 import {checklistBoxStartsTextRegex} from '../utils/regex';
-import {replaceTextRanges, textReplacement} from '../utils/strings';
+import {pushAll, replaceTextRanges, textReplacement} from '../utils/strings';
 
 class TrailingSpacesOptions implements Options {
   twoSpaceLineBreak: boolean = false;
@@ -35,7 +35,7 @@ export default class TrailingSpaces extends RuleBuilder<TrailingSpacesOptions> {
     const replacements: textReplacement[] = [];
     const nonListRanges = protectedRanges.combinedWith([IgnoreTypes.list]);
     for (const expression of expressions) {
-      replacements.push(...collectUnprotectedRegexReplacements(
+      pushAll(replacements, collectUnprotectedRegexReplacements(
           text, expression, nonListRanges, {editRange: removeSpaces, guardRange: removeSpaces},
       ));
     }
@@ -63,7 +63,7 @@ export default class TrailingSpaces extends RuleBuilder<TrailingSpacesOptions> {
       }
 
       for (const expression of expressions) {
-        replacements.push(...collectUnprotectedRegexReplacements(
+        pushAll(replacements, collectUnprotectedRegexReplacements(
             text.substring(startIndex, position.end.offset), expression,
             protectedRanges, {editRange: removeSpaces, guardRange: removeSpaces}, startIndex,
         ));
@@ -76,7 +76,7 @@ export default class TrailingSpaces extends RuleBuilder<TrailingSpacesOptions> {
       startIndex, endIndex: startIndex + match[0].length, value: '',
     });
     for (const expression of emptyLineExpressions) {
-      replacements.push(...collectUnprotectedRegexReplacements(
+      pushAll(replacements, collectUnprotectedRegexReplacements(
           text, expression, protectedRanges, {editRange: removeEmptyLineSpaces, guardRange: removeEmptyLineSpaces},
       ));
     }

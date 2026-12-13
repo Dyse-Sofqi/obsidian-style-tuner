@@ -4,7 +4,7 @@ import dedent from 'ts-dedent';
 import {parse} from 'yaml';
 import {IgnoreTypes} from '../utils/ignore-types';
 import {ProtectedRanges} from '../utils/protected-ranges';
-import {textReplacement} from '../utils/strings';
+import {pushAll, textReplacement} from '../utils/strings';
 import {applyNonOverlappingReplacements} from '../utils/text-edits';
 import {
   convertAliasValueToStringOrStringArray,
@@ -144,7 +144,7 @@ export default class MoveInlineFieldsToYaml extends RuleBuilder<MoveInlineFields
           }
         }
 
-        movedFields.push(...keyFields);
+        pushAll(movedFields, keyFields);
         if (valuesToAdd.length === 0) {
           // the existing value is left exactly as it is written when it already has every value
           continue;
@@ -158,7 +158,7 @@ export default class MoveInlineFieldsToYaml extends RuleBuilder<MoveInlineFields
       }
 
       yamlUpdates.push({key: this.formatKey(key, options.defaultEscapeCharacter), value: yamlValue});
-      movedFields.push(...keyFields);
+      pushAll(movedFields, keyFields);
     }
 
     if (movedFields.length === 0) {
@@ -284,7 +284,7 @@ export default class MoveInlineFieldsToYaml extends RuleBuilder<MoveInlineFields
       if (updatedLine.trim() === '') {
         linesToRemove.push({startIndex: lineStartIndex, endIndex: lineEndIndex});
       } else {
-        edits.push(...lineEdits);
+        pushAll(edits, lineEdits);
       }
     }
 

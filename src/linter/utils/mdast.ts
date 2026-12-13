@@ -2,7 +2,7 @@ import { visit } from 'unist-util-visit';
 import type { Position, Node, Point } from 'unist';
 import type { Parent, Root } from 'mdast';
 import { ProtectedRanges } from './protected-ranges';
-import { makeSureContentHasEmptyLinesAddedBeforeAndAfter, replaceTextBetweenStartAndEndWithNewValue, replaceTextRanges, textReplacement, getStartOfLineIndex, getStartOfLineWhitespaceOrBlockquoteLevel } from './strings';
+import { pushAll, makeSureContentHasEmptyLinesAddedBeforeAndAfter, replaceTextBetweenStartAndEndWithNewValue, replaceTextRanges, textReplacement, getStartOfLineIndex, getStartOfLineWhitespaceOrBlockquoteLevel } from './strings';
 import { genericLinkRegex, tableRow, tableSeparator, tableStartingPipe, customIgnoreAllStartIndicator, customIgnoreAllEndIndicator, footnoteDefinitionIndicatorAtStartOfLine, emptyLineMathBlockquoteRegex, startsWithBlockquote, startsWithListMarkerRegex, calloutTypeRegex, hanCharacterOrCommonChinesePunctuationRegex } from './regex';
 import { gfmFootnote } from 'micromark-extension-gfm-footnote';
 import { frontmatter } from 'micromark-extension-frontmatter';
@@ -638,7 +638,7 @@ export function reIndexFootnotes(text: string, protectedRanges: ProtectedRanges)
   const nonOverlappingReplacements = replacements.filter((replacement) => {
     return !deletionRanges.isProtected(replacement.startIndex, replacement.endIndex);
   });
-  nonOverlappingReplacements.push(...deletionRanges.ranges.map((range) => ({ ...range, value: '' })));
+  pushAll(nonOverlappingReplacements, deletionRanges.ranges.map((range) => ({ ...range, value: '' })));
   return replaceTextRanges(text, nonOverlappingReplacements.sort((a, b) => a.startIndex - b.startIndex));
 }
 
@@ -914,7 +914,7 @@ export function updateItalicsText(text: string, func: (text: string, offset: num
     if (protectedRanges.isProtected(position.start.offset, position.start.offset + 1) || protectedRanges.isProtected(position.end.offset - 1, position.end.offset)) {
       continue;
     }
-    replacements.push(...func(text.substring(position.start.offset + 1, position.end.offset - 1), position.start.offset + 1, protectedRanges));
+    pushAll(replacements, func(text.substring(position.start.offset + 1, position.end.offset - 1), position.start.offset + 1, protectedRanges));
   }
 
   return replacements;
@@ -928,7 +928,7 @@ export function updateBoldText(text: string, func: (text: string, offset: number
     if (protectedRanges.isProtected(position.start.offset, position.start.offset + 2) || protectedRanges.isProtected(position.end.offset - 2, position.end.offset)) {
       continue;
     }
-    replacements.push(...func(text.substring(position.start.offset + 2, position.end.offset - 2), position.start.offset + 2, protectedRanges));
+    pushAll(replacements, func(text.substring(position.start.offset + 2, position.end.offset - 2), position.start.offset + 2, protectedRanges));
   }
 
   return replacements;
@@ -1595,7 +1595,7 @@ export function getUrlPositions(text: string): Position[] {
     urls.push(trimTrailingHanCharacters(text, position));
   }
 
-  urls.push(...getDefinitionUrlPositions(text))
+  pushAll(urls, getDefinitionUrlPositions(text))
   urls.sort((a, b) => b.start.offset - a.start.offset);
 
   return urls;

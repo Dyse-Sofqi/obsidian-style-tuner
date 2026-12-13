@@ -5,7 +5,7 @@ import {IgnoreTypes} from '../utils/ignore-types';
 import {getListItemTextPositions} from '../utils/mdast';
 import {collectUnprotectedRegexReplacements, ProtectedRanges} from '../utils/protected-ranges';
 import {checklistBoxStartsTextRegex} from '../utils/regex';
-import {replaceTextRanges, textReplacement} from '../utils/strings';
+import {pushAll, replaceTextRanges, textReplacement} from '../utils/strings';
 
 class RemoveMultipleSpacesOptions implements Options {}
 
@@ -46,7 +46,7 @@ export default class RemoveMultipleSpaces extends RuleBuilder<RemoveMultipleSpac
         startIndex += 4;
       }
 
-      replacements.push(...collectUnprotectedRegexReplacements(
+      pushAll(replacements, collectUnprotectedRegexReplacements(
           text.substring(startIndex, position.end.offset), /([^\s])( ){2,}([^\s])/gm,
           protectedRanges, {editRange: replaceSpaces, guardRange: replaceSpaces}, startIndex,
       ));

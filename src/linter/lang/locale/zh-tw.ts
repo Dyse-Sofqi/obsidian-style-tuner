@@ -67,6 +67,7 @@ export default {
     'unknown-error': '格式化期間發生未知錯誤。',
     'moment-locale-not-found': '嘗試將 Moment.js 地區設定切換為 {MOMENT_LOCALE}，但得到 {CURRENT_LOCALE}',
     'file-change-lint-message-start': '已格式化',
+    'document-too-large-to-format': '筆記過長（{COUNT} 字元），已跳過格式化：格式化這樣長的筆記會讓 Obsidian 長時間無回應。',
 
     // rules-runner.ts
     'pre-rules': '一般規則之前的規則',

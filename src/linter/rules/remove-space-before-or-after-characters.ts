@@ -5,7 +5,7 @@ import { IgnoreTypes } from '../utils/ignore-types';
 import { getListItemTextPositions } from '../utils/mdast';
 import { collectUnprotectedRegexReplacements, ProtectedRanges } from '../utils/protected-ranges';
 import { allHeadersRegex, checklistBoxStartsTextRegex, escapeRegExp } from '../utils/regex';
-import { replaceTextRanges, textReplacement } from '../utils/strings';
+import { pushAll, replaceTextRanges, textReplacement } from '../utils/strings';
 
 class RemoveSpaceBeforeOrAfterCharactersOptions implements Options {
   charactersToRemoveSpacesBefore: string = ',!?;:).’”]';
@@ -38,7 +38,7 @@ export default class RemoveSpaceBeforeOrAfterCharacters extends RuleBuilder<Remo
     const removeWhitespaceAfterCharacters = new RegExp(`([${symbolsAfter}])([ \t])+`, 'g');
     const replacements: textReplacement[] = [];
     const collectReplacements = function (value: string, offset: number, ignored: ProtectedRanges): void {
-      replacements.push(...collectUnprotectedRegexReplacements(value, removeWhitespaceBeforeCharacters, ignored, {
+      pushAll(replacements, collectUnprotectedRegexReplacements(value, removeWhitespaceBeforeCharacters, ignored, {
         editRange: (match, startIndex) => ({
           startIndex,
           endIndex: startIndex + match[0].length - match[2].length,
@@ -46,7 +46,7 @@ export default class RemoveSpaceBeforeOrAfterCharacters extends RuleBuilder<Remo
         }),
         guardRange: (match, startIndex) => ({ startIndex, endIndex: startIndex + match[0].length }),
       }, offset));
-      replacements.push(...collectUnprotectedRegexReplacements(value, removeWhitespaceAfterCharacters, ignored, {
+      pushAll(replacements, collectUnprotectedRegexReplacements(value, removeWhitespaceAfterCharacters, ignored, {
         editRange: (match, startIndex) => ({
           startIndex: startIndex + match[1].length,
           endIndex: startIndex + match[0].length,

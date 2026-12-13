@@ -5,7 +5,7 @@ import {IgnoreTypes} from '../utils/ignore-types';
 import {getHeaderTextPositions, getListItemTextPositions} from '../utils/mdast';
 import {collectUnprotectedRegexReplacements, ProtectedRanges} from '../utils/protected-ranges';
 import {checklistBoxStartsTextRegex, escapeRegExp} from '../utils/regex';
-import {replaceTextRanges, textReplacement} from '../utils/strings';
+import {pushAll, replaceTextRanges, textReplacement} from '../utils/strings';
 
 class RemoveSpaceAroundCharactersOptions implements Options {
   includeFullwidthForms?: boolean = true;
@@ -85,7 +85,7 @@ export default class RemoveSpaceAroundCharacters extends RuleBuilder<RemoveSpace
       if (checklistBoxStartsTextRegex.test(text.substring(startIndex, position.end.offset))) {
         startIndex += 4;
       }
-      replacements.push(...collectReplacements(text.substring(startIndex, position.end.offset), startIndex, protectedRanges));
+      pushAll(replacements, collectReplacements(text.substring(startIndex, position.end.offset), startIndex, protectedRanges));
     }
 
     for (const {position, text: value} of getHeaderTextPositions(text)) {
@@ -97,7 +97,7 @@ export default class RemoveSpaceAroundCharacters extends RuleBuilder<RemoveSpace
         continue;
       }
 
-      replacements.push(...collectReplacements(value, position.start.offset + valueOffset, protectedRanges));
+      pushAll(replacements, collectReplacements(value, position.start.offset + valueOffset, protectedRanges));
     }
 
     // A space between two symbols can be matched by both expressions; delete it only once.

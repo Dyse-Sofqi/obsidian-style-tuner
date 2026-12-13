@@ -1,5 +1,5 @@
 import {TFile, moment} from 'obsidian';
-import {logDebug, timingBegin, timingEnd} from './utils/logger';
+import {logDebug, logWarn, timingBegin, timingEnd} from './utils/logger';
 import {getDisabledRules, rules, Rule, RuleType, Options} from './rules';
 import BlockquotifyOnPaste from './rules/blockquotify-on-paste';
 import EscapeYamlSpecialCharacters from './rules/escape-yaml-special-characters';
@@ -56,13 +56,30 @@ const rulesThatMustSeeEarlierWork = [
   'header-increment',
 ];
 
+/**
+ * 一次格式化要把文档解析成 mdast，还要把每条规则的输出与输入比对一遍，代价随文档长度上涨得很快：
+ * 实测 470 万字符的中文文本，单是解析就要 20 秒，整篇比对变更要 170 秒以上（保存时那次还要再算一遍
+ * diff），期间 Obsidian 完全无响应。超过这个长度的文档直接放弃格式化，让调用方提示用户，
+ * 比让编辑器卡死或抛一个看不懂的栈溢出要好。数值与差异预览使用的大文件阈值保持一致。
+ */
+const maxCharactersToFormat = 300000;
+
 export class RulesRunner {
   private disabledRules: string[] = [];
   skipFile: boolean;
+  /** 本次是否因为文档过长而没有格式化，调用方据此提示用户 */
+  documentTooLargeToFormat = false;
 
   lintText(runOptions: RunLinterRulesOptions): string {
     this.skipFile = false;
+    this.documentTooLargeToFormat = false;
     const originalText = runOptions.oldText;
+
+    if (originalText.length > maxCharactersToFormat) {
+      this.documentTooLargeToFormat = true;
+      logWarn(getTextInLanguage('logs.document-too-large-to-format').replace('{COUNT}', originalText.length.toLocaleString()));
+      return originalText;
+    }
     [this.disabledRules, this.skipFile] = getDisabledRules(originalText);
     if (this.skipFile) {
       return originalText;

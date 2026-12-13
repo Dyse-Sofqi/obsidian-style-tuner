@@ -497,7 +497,16 @@ export default class LinterPlugin {
         this.activeFileChangeDebouncer.set(info.file.path, activeFileDebounceInfo);
         // do not use editor because it already has the change, so if the user removes all changes
         // it would still make an update. We do this here due to a race condition in some situations.
-        activeFileDebounceInfo.originalText = await this.app.vault.cachedRead(info.file);
+        try {
+          activeFileDebounceInfo.originalText = await this.app.vault.cachedRead(info.file);
+        } catch (error) {
+          // 这次读是异步的，期间文件可能已经被改名或删除（新建的「未命名」笔记保存后改名就是这样，
+          // 控制台里会冒出一条 ENOENT 的未处理 Promise 拒绝）。读不到就放弃这一次更新。
+          this.activeFileChangeDebouncer.delete(info.file.path);
+          logWarn(`could not read '${info.file.path}' before the change lint, skipping it: ${error instanceof Error ? error.message : String(error)}`);
+          return;
+        }
+
         activeFileDebounceInfo.debounceFn(info.file, editor);
       }
     });
@@ -696,6 +705,10 @@ export default class LinterPlugin {
     const oldText = stripCr(await this.app.vault.read(file));
     const newText = this.rulesRunner.lintText(createRunLinterRulesOptions(oldText, file, this.momentLocale, this.settings));
 
+    if (this.noticeIfDocumentTooLargeToFormat(oldText.length)) {
+      return;
+    }
+
     if (oldText != newText) {
       await this.app.vault.modify(file, newText);
 
@@ -793,9 +806,31 @@ export default class LinterPlugin {
       return;
     }
 
+    if (this.noticeIfDocumentTooLargeToFormat(oldText.length)) {
+      setCollectLogs(false);
+      return;
+    }
+
     this.applyEditorTextChange(oldText, newText, editor, file);
 
     setCollectLogs(false);
+  }
+
+  /**
+   * 文档超过可格式化长度时，`lintText` 会原样返回文本。这里把原因告诉用户，
+   * 否则「保存了但什么都没变」看起来就像格式化失效了。
+   * @param {number} characterCount 被跳过的文档长度
+   * @return {boolean} 是否跳过了格式化
+   */
+  private noticeIfDocumentTooLargeToFormat(characterCount: number): boolean {
+    if (!this.rulesRunner.documentTooLargeToFormat) {
+      return false;
+    }
+
+    const message = getTextInLanguage('logs.document-too-large-to-format').replace('{COUNT}', characterCount.toLocaleString());
+    new Notice(message, userClickTimeout);
+
+    return true;
   }
 
   async previewLinterEditor(editor: Editor) {
@@ -811,6 +846,11 @@ export default class LinterPlugin {
       newText = this.rulesRunner.lintText(createRunLinterRulesOptions(oldText, file, this.momentLocale, this.settings));
     } catch (error) {
       this.handleLintError(file, error instanceof Error ? error : new Error(String(error)), getTextInLanguage('commands.lint-file.error-message') + ' \'{FILE_PATH}\'', false);
+      setCollectLogs(false);
+      return;
+    }
+
+    if (this.noticeIfDocumentTooLargeToFormat(oldText.length)) {
       setCollectLogs(false);
       return;
     }

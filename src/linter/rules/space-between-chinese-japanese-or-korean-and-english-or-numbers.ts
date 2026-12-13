@@ -5,7 +5,7 @@ import {IgnoreTypes} from '../utils/ignore-types';
 import {updateBoldText, updateItalicsText} from '../utils/mdast';
 import {collectUnprotectedRegexReplacements, LintContext, ProtectedRanges} from '../utils/protected-ranges';
 import {escapeRegExp} from '../utils/regex';
-import {replaceTextRanges, textReplacement} from '../utils/strings';
+import {pushAll, replaceTextRanges, textReplacement} from '../utils/strings';
 
 class SpaceBetweenChineseJapaneseOrKoreanAndEnglishOrNumbersOptions implements Options {
   englishNonLetterCharactersAfterCJKCharacters?: string = `-+'"([¥$`;
@@ -38,7 +38,7 @@ export default class SpaceBetweenChineseJapaneseOrKoreanAndEnglishOrNumbers exte
     const addSpaceAroundChineseJapaneseKoreanAndEnglish = (content: string, offset: number, ranges: ProtectedRanges): textReplacement[] => {
       const replacements: textReplacement[] = [];
       for (const regex of [head, tail]) {
-        replacements.push(...collectUnprotectedRegexReplacements(content, regex, ranges, {
+        pushAll(replacements, collectUnprotectedRegexReplacements(content, regex, ranges, {
           editRange: (match, startIndex) => ({
             startIndex: startIndex + match[1].length,
             endIndex: startIndex + match[0].length - match[3].length,
@@ -73,8 +73,8 @@ export default class SpaceBetweenChineseJapaneseOrKoreanAndEnglishOrNumbers exte
       }
     }
 
-    replacements.push(...updateItalicsText(text, addSpaceAroundChineseJapaneseKoreanAndEnglish, protectedRanges));
-    replacements.push(...updateBoldText(text, addSpaceAroundChineseJapaneseKoreanAndEnglish, protectedRanges));
+    pushAll(replacements, updateItalicsText(text, addSpaceAroundChineseJapaneseKoreanAndEnglish, protectedRanges));
+    pushAll(replacements, updateBoldText(text, addSpaceAroundChineseJapaneseKoreanAndEnglish, protectedRanges));
 
     // Nested emphasis and bold may discover the same whitespace edit. Apply that edit only once.
     replacements.sort((a, b) => a.startIndex - b.startIndex || a.endIndex - b.endIndex);

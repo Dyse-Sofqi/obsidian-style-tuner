@@ -2,7 +2,7 @@ import { Options, RuleType } from '../rules';
 import RuleBuilder, { BooleanOptionBuilder, ExampleBuilder, OptionBuilderBase } from './rule-builder';
 import dedent from 'ts-dedent';
 import { IgnoreTypes } from '../utils/ignore-types';
-import { countInstances, textReplacement } from '../utils/strings';
+import { countInstances, pushAll, textReplacement } from '../utils/strings';
 import { applyNonOverlappingReplacements } from '../utils/text-edits';
 import { simpleURIRegex } from '../utils/regex';
 import { ProtectedRanges, redactProtected } from '../utils/protected-ranges';
@@ -47,7 +47,7 @@ export default class NoBareUrls extends RuleBuilder<NoBareUrlsOptions> {
         });
       }
 
-      replacements.push(...this.handleMatches(text, URLMatches, false, protectedRanges));
+      pushAll(replacements, this.handleMatches(text, URLMatches, false, protectedRanges));
     }
 
     if (options.noBareURIs) {

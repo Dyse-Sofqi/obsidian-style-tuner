@@ -76,6 +76,7 @@ export default {
     'invalid-projection-replacements-error': 'Projection replacements must be sorted, non-empty and disjoint source ranges with non-empty tokens',
     'moment-locale-not-found': 'Trying to switch Moment.js locale to {MOMENT_LOCALE}, got {CURRENT_LOCALE}',
     'file-change-lint-message-start': 'Linted',
+    'document-too-large-to-format': 'Skipping formatting: the note has {COUNT} characters, and formatting a note this long would leave Obsidian unresponsive.',
 
     // rules-runner.ts
     'pre-rules': 'rules before regular rules',

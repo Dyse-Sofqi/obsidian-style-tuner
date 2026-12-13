@@ -3,7 +3,7 @@ import {Options, RuleType} from '../rules';
 import RuleBuilder, {ExampleBuilder, OptionBuilderBase} from './rule-builder';
 import dedent from 'ts-dedent';
 import {collectUnprotectedRegexReplacements, ProtectedRanges} from '../utils/protected-ranges';
-import {textReplacement} from '../utils/strings';
+import {pushAll, textReplacement} from '../utils/strings';
 import {applyNonOverlappingReplacements} from '../utils/text-edits';
 
 class SpaceAfterListMarkersOptions implements Options {}
@@ -36,7 +36,7 @@ export default class SpaceAfterListMarkers extends RuleBuilder<SpaceAfterListMar
     );
     // Ordered markers were already handled above. Omitting that redundant alternative keeps
     // the edits disjoint; normalizing marker whitespace cannot enable a new checkbox match.
-    replacements.push(...collectUnprotectedRegexReplacements(
+    pushAll(replacements, collectUnprotectedRegexReplacements(
         text, /^(\s*[-+*]\s+\[[ xX]\])[^\S\r\n]+/gm, protectedRanges, rangesForMatch,
     ));
     return applyNonOverlappingReplacements(text, replacements);

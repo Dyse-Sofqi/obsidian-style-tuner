@@ -4,6 +4,22 @@
 
 ---
 
+## 1.3.8 (2026-12-14)
+
+保存时格式化大文件不再抛栈溢出、也不再把编辑器卡死。
+
+### 修复
+
+- **`RangeError: Maximum call stack size exceeded`（保存大文件时）** — 合并每批规则的改动时用的是 `collected.push(...candidate)`，而 V8 对一次调用的实参个数有上限（实测约 12.5 万条）。一篇 13 MB 的小说有 16.4 万处连续空行，`consecutive-blank-lines` 一次就产出同数量的替换，于是撞上上限并抛出「栈溢出」——这个报错与递归无关，把排查带偏了。现改为 `pushAll()` 逐条追加，linter 内 22 处同类展开一并替换（quote-style、trailing-spaces、remove-multiple-spaces、remove-space-*、space-after-list-markers、space-between-cjk、no-bare-urls、move-inline-fields-to-yaml、mdast、protected-ranges）。
+- **冲突检测不再两两比较** — `addEditsIfTheyDoNotClash` 原本是两份改动之间的嵌套循环，各 16 万条时是几百亿次比较（等于卡死）。现按 startIndex 单次扫描，语义不变（同一规则内部的重叠仍不算冲突）。
+- **超长文档不再尝试格式化** — 解析与逐规则比对的开销随文档长度飞涨：实测 474 万字符的笔记单是 mdast 解析就 21 秒，整篇 diff 要 171 秒。超过 30 万字符（与差异预览的大文件阈值一致）的笔记现在原样返回，并弹 Notice 说明「笔记过长（xx 字符），已跳过格式化」，中英繁体文案均已补充。
+- **`ENOENT ... 未命名.md` 的未处理 Promise 拒绝** — 文件打开状态变化时那次异步 `cachedRead`，如果文件在读取期间被改名或删除（新建的未命名笔记保存后改名就是这样），异常会无人处理。现包了 try/catch，读不到就跳过这一次防抖更新并记一条 warn。
+
+### 备注
+
+新增单测 `src/linter/utils/text-edits.test.ts`（15 万条编辑的合并、32 万 × 32 万条不冲突扫描、相邻行冲突仍会被拒绝）。`main.js` 已重建。
+
+
 ## 1.3.7 (2026-12-06)
 
 样式设置的标题伸缩补上「选项聚焦」，设置页不再有占宽的纵向滚动条。

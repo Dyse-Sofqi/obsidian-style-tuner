@@ -3,7 +3,7 @@ import {Options, RuleType} from '../rules';
 import RuleBuilder, {BooleanOptionBuilder, DropdownOptionBuilder, ExampleBuilder, OptionBuilderBase} from './rule-builder';
 import dedent from 'ts-dedent';
 import {smartDoubleQuoteRegex, smartSingleQuoteRegex, unicodeLetterRegex} from '../utils/regex';
-import {textReplacement} from '../utils/strings';
+import {pushAll, textReplacement} from '../utils/strings';
 import {applyNonOverlappingReplacements} from '../utils/text-edits';
 import {collectUnprotectedRegexReplacements, ProtectedRanges, redactProtected} from '../utils/protected-ranges';
 
@@ -41,17 +41,17 @@ export default class QuoteStyle extends RuleBuilder<QuoteStyleOptions> {
     const replacements: textReplacement[] = [];
     if (options.doubleQuoteStyleEnabled) {
       if (options.doubleQuoteStyle === DoubleQuoteStyles.Straight) {
-        replacements.push(...this.collectSmartQuotesToStraightQuotes(text, smartDoubleQuoteRegex, '"', protectedRanges));
+        pushAll(replacements, this.collectSmartQuotesToStraightQuotes(text, smartDoubleQuoteRegex, '"', protectedRanges));
       } else {
-        replacements.push(...this.collectStraightQuoteToSmartQuoteReplacements(text, '"', DoubleQuoteStyles.SmartQuote[0], DoubleQuoteStyles.SmartQuote[1], false, protectedRanges));
+        pushAll(replacements, this.collectStraightQuoteToSmartQuoteReplacements(text, '"', DoubleQuoteStyles.SmartQuote[0], DoubleQuoteStyles.SmartQuote[1], false, protectedRanges));
       }
     }
 
     if (options.singleQuoteStyleEnabled) {
       if (options.singleQuoteStyle === SingleQuoteStyles.Straight) {
-        replacements.push(...this.collectSmartQuotesToStraightQuotes(text, smartSingleQuoteRegex, '\'', protectedRanges));
+        pushAll(replacements, this.collectSmartQuotesToStraightQuotes(text, smartSingleQuoteRegex, '\'', protectedRanges));
       } else {
-        replacements.push(...this.collectStraightQuoteToSmartQuoteReplacements(text, '\'', SingleQuoteStyles.SmartQuote[0], SingleQuoteStyles.SmartQuote[1], true, protectedRanges));
+        pushAll(replacements, this.collectStraightQuoteToSmartQuoteReplacements(text, '\'', SingleQuoteStyles.SmartQuote[0], SingleQuoteStyles.SmartQuote[1], true, protectedRanges));
       }
     }
 
