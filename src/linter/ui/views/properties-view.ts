@@ -45,7 +45,7 @@ import {
 import { ListValueSuggest } from '../components/list-value-suggest';
 import { PropertyKeySuggest, propertyKeyIcon } from '../components/property-key-suggest';
 import { ListValueIndex } from '../../utils/list-values';
-import { deleteVaultTag, fileUsesTag, renameVaultTag, VaultTagIndex } from '../../utils/vault-tag-index';
+import { deleteVaultTag, renameVaultTag, VaultTagIndex } from '../../utils/vault-tag-index';
 import type { PropertyDisplayNameEntry } from '../../utils/yaml-attributes';
 import { TagPanelSuggest } from '../components/tag-panel-suggest';
 import { TagDeleteConfirmModal, TagRenameModal } from '../modals/tag-rename-modal';
@@ -173,6 +173,8 @@ export class PropertiesView extends ItemView {
   private writeTimers = new Map<string, number>();
   private renderTimer: number | null = null;
   private statRenderTimer: number | null = null;
+  /** 标签列表异步渲染的序号：并发重建时丢弃过期结果 */
+  private tagsRenderGeneration = 0;
   private suppressUntil = 0;
   private needsRefresh = false;
 
@@ -386,7 +388,7 @@ export class PropertiesView extends ItemView {
     this.refreshHistoryBar();
 
     if (tab === 'manage') this.renderManage();
-    else if (tab === 'tags') this.renderTags();
+    else if (tab === 'tags') void this.renderTags();
   }
 
   async onClose(): Promise<void> {
@@ -415,6 +417,18 @@ export class PropertiesView extends ItemView {
   refreshConfig(): void {
     if (this.manageFocusKey && this.activeTab === 'manage') return;
     this.scheduleRender(0);
+  }
+
+  /**
+   * 「标签」设置里微博话题修正开关切换：作废标签 / 候选索引并重画列表。
+   * 已经打开着的标签管理页签要跟着刷新，否则会停留在旧口径。
+   */
+  onWeiboTopicFixChanged(): void {
+    this.listValueIndex.invalidate();
+    this.vaultTagIndex.invalidate();
+    if (this.activeTab === 'manage' || this.activeTab === 'tags') {
+      this.scheduleStatRender();
+    }
   }
 
   private registerViewEvents(): void {
@@ -575,7 +589,7 @@ export class PropertiesView extends ItemView {
     this.statRenderTimer = window.setTimeout(() => {
       this.statRenderTimer = null;
       if (this.activeTab === 'manage') this.renderManage();
-      else if (this.activeTab === 'tags') this.renderTags();
+      else if (this.activeTab === 'tags') void this.renderTags();
     }, RENDER_DELAY);
   }
 
@@ -677,7 +691,7 @@ export class PropertiesView extends ItemView {
     // 非文档页签的列表跟着元数据走：只在可见时刷新（切页签时会各自重画），
     // 藏在后台的不必白算
     if (this.activeTab === 'manage') this.renderManage();
-    else if (this.activeTab === 'tags') this.renderTags();
+    else if (this.activeTab === 'tags') void this.renderTags();
   }
 
   /**
@@ -1040,11 +1054,20 @@ export class PropertiesView extends ItemView {
   }
 
   /** 标签管理列表：全库标签（frontmatter 与行内都算），按使用笔记数从高到低。 */
-  private renderTags(): void {
+  private async renderTags(): Promise<void> {
+    if (!this.tagsListEl) return;
+    const generation = ++this.tagsRenderGeneration;
+
+    let stats: Awaited<ReturnType<VaultTagIndex['get']>>;
+    try {
+      stats = await this.vaultTagIndex.get();
+    } catch (error) {
+      logWarn(`could not build the vault tag index: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    if (generation !== this.tagsRenderGeneration) return;
     if (!this.tagsListEl) return;
     this.tagsListEl.empty();
-
-    const stats = this.vaultTagIndex.get();
 
     if (stats.length === 0) {
       this.tagsListEl.createDiv({
@@ -1055,11 +1078,29 @@ export class PropertiesView extends ItemView {
     }
 
     for (const stat of stats) {
+      const hidden = this.plugin.isTagHidden(stat.tag);
       const row = this.tagsListEl.createDiv('style-tuner-properties-stat-row');
       row.addClass('is-clickable');
+      row.toggleClass('is-tag-hidden', hidden);
       // 带 `#` 展示，与 Obsidian 标签面板的观感一致
       row.createSpan({ cls: 'style-tuner-property-stat-name', text: `#${stat.tag}` });
       row.createSpan({ cls: 'style-tuner-property-stat-count', text: String(stat.count) });
+      // 图标开关列：眼睛 = 显示，眼睛带斜线 = 隐藏文档（点击切换）
+      const visibilityButton = row.createEl('button', {
+        cls: 'style-tuner-tag-visibility clickable-icon',
+        attr: { type: 'button' },
+      });
+      this.applyTagVisibilityButton(visibilityButton, hidden);
+      visibilityButton.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        // 现读当前状态再取反：连点两下也能正确切回，不依赖渲染时的闭包值
+        void this.toggleTagHidden(
+          stat.tag,
+          !this.plugin.isTagHidden(stat.tag),
+          visibilityButton
+        );
+      });
 
       // 单击：跳转搜索该标签（复刻文档属性里点标签的默认行为）
       row.addEventListener('click', () => this.openTagSearch(stat.tag));
@@ -1079,9 +1120,9 @@ export class PropertiesView extends ItemView {
                 (tag) => {
                   // 合并提示：目标名已是库里标签时给出它的现存笔记数（大小写不敏感）
                   const lower = tag.toLowerCase();
-                  const existing = this.vaultTagIndex
-                    .get()
-                    .find((candidate) => candidate.tag.toLowerCase() === lower);
+                  const existing = stats.find(
+                    (candidate) => candidate.tag.toLowerCase() === lower
+                  );
                   return existing ? existing.count : null;
                 },
                 (newTag, includeSubtree) => void this.renameTag(stat.tag, newTag, includeSubtree)
@@ -1105,6 +1146,40 @@ export class PropertiesView extends ItemView {
         menu.showAtMouseEvent(event);
       });
     }
+  }
+
+  /** 按隐藏状态刷新那一行的图标、tooltip、无障碍属性与弱化样式。 */
+  private applyTagVisibilityButton(button: HTMLElement, hidden: boolean): void {
+    const label = getTextInLanguage(
+      hidden ? 'properties-view.tag-visibility-show' : 'properties-view.tag-visibility-hide'
+    );
+    button.classList.toggle('is-hidden', hidden);
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', hidden ? 'true' : 'false');
+    button.setAttribute('data-hidden', hidden ? 'true' : 'false');
+    button.setAttribute('title', label);
+    setIcon(button, hidden ? 'eye-off' : 'eye');
+    const row = button.closest<HTMLElement>('.style-tuner-properties-stat-row');
+    row?.classList.toggle('is-tag-hidden', hidden);
+  }
+
+  /** 切换某个标签的显示 / 隐藏（隐藏后拥有该标签的文档从文件列表与关系图谱中隐去）。 */
+  private async toggleTagHidden(
+    tag: string,
+    hidden: boolean,
+    button: HTMLElement
+  ): Promise<void> {
+    try {
+      await this.plugin.setTagHidden(tag, hidden);
+    } catch (error) {
+      logWarn(
+        `could not toggle hidden state for tag "${tag}": ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+      return;
+    }
+    this.applyTagVisibilityButton(button, hidden);
   }
 
   /** 批量重命名标签：进度提示 + 完成/失败汇总，随后刷新索引与列表。 */
@@ -1151,6 +1226,8 @@ export class PropertiesView extends ItemView {
 
     const succeeded = result.done - result.failed;
     if (succeeded > 0) {
+      // 隐藏列表跟着标签迁移，避免重命名后隐私文档重新露出来
+      await this.plugin.renameHiddenTag(oldTag, newTag, includeSubtree);
       new Notice(
         getTextInLanguage('properties-view.tag-rename-done')
           .replace('{COUNT}', String(succeeded))
@@ -1166,13 +1243,7 @@ export class PropertiesView extends ItemView {
 
   /** 受影响的笔记数（缓存口径，子树：标签本身或 `tag/…` 后代都算）。 */
   private countTagNotes(tag: string, includeSubtree = true): number {
-    const lower = tag.toLowerCase();
-    let count = 0;
-    for (const file of this.app.vault.getMarkdownFiles()) {
-      const cache = this.app.metadataCache.getFileCache(file);
-      if (cache && fileUsesTag(cache, lower, includeSubtree)) count += 1;
-    }
-    return count;
+    return this.vaultTagIndex.countFilesUsingTag(tag.toLowerCase(), includeSubtree);
   }
 
   /** 批量删除标签：进度提示 + 完成/失败汇总，随后刷新索引与列表。 */
@@ -1207,10 +1278,12 @@ export class PropertiesView extends ItemView {
     });
     this.refreshHistoryBar();
 
-    if (this.activeTab === 'tags') this.renderTags();
+    if (this.activeTab === 'tags') void this.renderTags();
 
     const succeeded = result.done - result.failed;
     if (succeeded > 0) {
+      // 标签删掉了，隐藏项也没必要留着
+      await this.plugin.removeHiddenTag(tag, includeSubtree);
       new Notice(
         getTextInLanguage('properties-view.tag-delete-done')
           .replace('{COUNT}', String(succeeded))

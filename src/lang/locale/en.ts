@@ -79,6 +79,7 @@ export const en = {
 	'Content Rules': 'Content Rules',
 	'Blank-line Rules': 'Blank-line Rules',
 	'Custom Rules': 'Custom Rules',
+	Tags: 'Tags',
 	Format: 'Formatting',
 	Delete: 'Delete',
 	'Move up': 'Move up',

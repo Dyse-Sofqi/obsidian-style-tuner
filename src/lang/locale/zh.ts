@@ -77,6 +77,7 @@ export const zh = {
 	'Content Rules': '内容规范',
 	'Blank-line Rules': '空行规范',
 	'Custom Rules': '自定义规范',
+	Tags: '标签',
 	Format: '格式化',
 	Delete: '删除',
 	'Move up': '上移',

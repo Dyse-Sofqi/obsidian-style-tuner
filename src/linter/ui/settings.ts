@@ -6,6 +6,7 @@ import {Rule, RuleType, ruleTypeToRules} from '../rules';
 import {richDescription} from './helpers';
 import {getTextInLanguage, LanguageStringKey} from '../lang/helpers';
 import {LinterSettingsKeys} from '../settings-data';
+import {setWeiboTopicFixEnabled} from '../utils/weibo-topics';
 import {NormalArrayFormats, SpecialArrayFormats, TagSpecificArrayFormats} from '../utils/yaml';
 import {logsFromLastRun, setLogLevel} from '../utils/logger';
 import {getPath, setPath} from '../utils/nested-keyof';
@@ -66,6 +67,10 @@ export class SettingTab extends PluginSettingTab {
 
   async setControlValue(key: string, value: unknown): Promise<void> {
     setPath(this.plugin.settings, key, value);
+    if (key === 'fixWeiboTopics') {
+      setWeiboTopicFixEnabled(value !== false);
+      this.plugin.onWeiboTopicFixChanged();
+    }
     await this.plugin.saveSettings();
   }
 
@@ -150,6 +155,19 @@ export class SettingTab extends PluginSettingTab {
    */
   getCustomRulesDefinitions(): SettingDefinitionItem<LinterSettingsKeys>[] {
     return [this.pageAsCard(this.customRegexesPage())];
+  }
+
+  /**
+   * 「标签」标签页：标签相关的全局开关（目前是微博话题格式修正）。
+   */
+  getTagDefinitions(): SettingDefinitionItem<LinterSettingsKeys>[] {
+    return [
+      {
+        name: getTextInLanguage('tabs.tags.fix-weibo-topics.name'),
+        desc: richDescription(getTextInLanguage('tabs.tags.fix-weibo-topics.description')),
+        control: {type: 'toggle', key: 'fixWeiboTopics'},
+      },
+    ];
   }
 
   /**

@@ -1,0 +1,26 @@
+/* 微博话题格式修正（设置 → Style Tuner → 标签 → 修正微博话题格式）：
+   实时预览里 Obsidian 给 `#话题` 加的 `.cm-hashtag` 标签外观在整段
+   `#话题#` 被标记为 .style-tuner-weibo-topic 时还原成普通正文。 */
+.markdown-source-view.mod-cm6 .cm-editor .style-tuner-weibo-topic .cm-hashtag,
+.markdown-source-view.mod-cm6 .cm-editor .cm-hashtag.style-tuner-weibo-topic,
+.markdown-source-view.mod-cm6 .cm-editor .cm-hashtag:has(.style-tuner-weibo-topic) {
+  color: var(--text-normal) !important;
+  background-color: transparent !important;
+  border-width: 0 !important;
+  border-color: transparent !important;
+  border-radius: 0 !important;
+  padding-inline: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  text-decoration: none !important;
+}
+
+.markdown-source-view.mod-cm6 .cm-editor .style-tuner-weibo-topic .cm-hashtag:hover,
+.markdown-source-view.mod-cm6 .cm-editor .cm-hashtag.style-tuner-weibo-topic:hover,
+.markdown-source-view.mod-cm6 .cm-editor .cm-hashtag:has(.style-tuner-weibo-topic):hover {
+  color: var(--text-normal) !important;
+  background-color: transparent !important;
+  text-decoration: none !important;
+}

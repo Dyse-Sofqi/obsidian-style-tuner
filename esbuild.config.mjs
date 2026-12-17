@@ -49,7 +49,7 @@ if (prod) {
 	// linter.css is scoped to the linter UI and independent of the pickr
 	// theme; pickr-nano comes last so the picker theme bases on top of the
 	// plugin's own overrides, matching the previous bundle order.
-	const cssFiles = ["pickerOverrides", "settings", "beautify", "linter", "pickr-nano"];
+	const cssFiles = ["pickerOverrides", "settings", "beautify", "linter", "weibo", "pickr-nano"];
 	const css = cssFiles
 		.map((name) => readFileSync(`src/css/${name}.css`, "utf8"))
 		.join("\n");

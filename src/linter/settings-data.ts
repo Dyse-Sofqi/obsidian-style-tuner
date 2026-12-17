@@ -36,6 +36,16 @@ export interface LinterSettings {
    * 默认关闭——它会改动文件内容，不适合默认替用户做主。
    */
   removeEmptyYamlProperties: boolean;
+  /**
+   * 修正微博话题格式（两个 `#` 夹着文字，如 `#话题#`）被误识别为标签。
+   * 默认开启：仅在渲染 / 标签识别层面修正，不改写笔记内容。
+   */
+  fixWeiboTopics: boolean;
+  /**
+   * 标签管理里点了「眼睛」隐藏的标签（归一化、小写、不带 `#`）。
+   * 拥有这些标签的文档会在核心文件列表与关系图谱中隐藏；默认空。
+   */
+  hiddenTags: string[];
   suppressLintAllFilesConfirmationModal?: boolean;
   suppressLintAllFilesInFolderConfirmationModal?: boolean;
   settingsConvertedToConfigKeyValues: boolean;
@@ -61,6 +71,8 @@ export const DEFAULT_SETTINGS: Partial<LinterSettings> = {
   displayChanged: true,
   enableDiffPreviewView: true,
   removeEmptyYamlProperties: false,
+  fixWeiboTopics: true,
+  hiddenTags: [],
   suppressLintAllFilesConfirmationModal: false,
   suppressLintAllFilesInFolderConfirmationModal: false,
   lintOnFileChange: false,

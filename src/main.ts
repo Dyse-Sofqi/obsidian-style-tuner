@@ -26,7 +26,22 @@ import detectIndent from 'detect-indent';
 import yaml from 'js-yaml';
 import { AppearanceManager } from './AppearanceManager';
 import LinterPlugin from './linter/main';
-import { Command, Plugin } from 'obsidian';
+import { unwrapWeiboTagAnchors } from './weiboTopicsDom';
+import { weiboTopicsEditorExtension } from './weiboTopicsEditor';
+import { filterTagsOutsideWeibo } from './linter/utils/weibo-topics';
+import { HiddenTagFileVisibility } from './hiddenTagFiles';
+import {
+	Command,
+	MarkdownView,
+	Plugin,
+	type CachedMetadata,
+	type TFile,
+} from 'obsidian';
+
+type WeiboMetadataCacheLike = {
+	getCache: (path: string) => CachedMetadata | null;
+	iterateFileCache?: (callback: (path: string, cache: CachedMetadata) => void) => void;
+};
 
 export default class CSSSettingsPlugin extends Plugin {
 	settingsManager: CSSSettingsManager;
@@ -36,6 +51,24 @@ export default class CSSSettingsPlugin extends Plugin {
 	linter: LinterPlugin;
 	settingsList: ParsedCSSSettings[] = [];
 	errorList: ErrorList = [];
+	/** 标签管理「隐藏使用该标签的文档」在核心文件列表 / 关系图谱上的落地 */
+	private hiddenTagFiles: HiddenTagFileVisibility | null = null;
+	/**
+	 * 微博话题修正：被过滤掉伪标签后的元数据缓存（路径 → 过滤结果）。
+	 * 供 getCache / iterateFileCache 包装层替换给图谱、标签面板、核心属性等消费者。
+	 */
+	private weiboCacheEntries = new Map<
+		string,
+		{ source: CachedMetadata; filtered: CachedMetadata }
+	>();
+	private weiboCacheGeneration = 0;
+	private weiboCachePatch: {
+		metadataCache: WeiboMetadataCacheLike;
+		originalGetCache: WeiboMetadataCacheLike['getCache'];
+		originalIterate: WeiboMetadataCacheLike['iterateFileCache'];
+		hadOwnGetCache: boolean;
+		hadOwnIterate: boolean;
+	} | null = null;
 	commandList: Command[] = [];
 	lightEl: HTMLElement;
 	darkEl: HTMLElement;
@@ -134,7 +167,77 @@ export default class CSSSettingsPlugin extends Plugin {
 		this.linter = new LinterPlugin(this);
 		await this.linter.onload();
 
+		// 「标签」设置：微博话题 `#话题#` 在阅读视图与实时预览里不再显示成标签
+		this.registerMarkdownPostProcessor((el) => {
+			if (this.isWeiboTopicFixEnabled()) {
+				unwrapWeiboTagAnchors(el);
+			}
+		});
+		this.registerEditorExtension(
+			weiboTopicsEditorExtension(() => this.isWeiboTopicFixEnabled())
+		);
+
+		// 让核心图谱 / 标签面板 / 属性视图也看不到话题里的伪标签：
+		// 包装元数据缓存读取，返回剔除了微博话题行内标签的缓存副本
+		this.installWeiboCacheFilter();
+
+		// 标签管理里的眼睛开关：隐藏使用指定标签的文档（核心文件列表 + 关系图谱）
+		this.hiddenTagFiles = new HiddenTagFileVisibility(
+			this.app,
+			() => this.linter?.settings?.hiddenTags ?? []
+		);
+		this.hiddenTagFiles.start();
+		this.register(() => {
+			this.hiddenTagFiles?.stop();
+			this.hiddenTagFiles = null;
+		});
+		this.registerEvent(
+			this.app.workspace.on('layout-change', () => {
+				this.hiddenTagFiles?.onLayoutChange();
+			})
+		);
+
+		this.registerEvent(
+			this.app.metadataCache.on('changed', (file, data, cache) => {
+				this.hiddenTagFiles?.onMetadataChanged(file.path, cache);
+				if (!this.isWeiboTopicFixEnabled()) return;
+				if (typeof data === 'string') {
+					this.setWeiboCacheEntry(file.path, cache, data);
+				} else {
+					void this.refreshWeiboCacheEntry(file, cache);
+				}
+			})
+		);
+		this.registerEvent(
+			this.app.metadataCache.on('resolved', () => {
+				this.hiddenTagFiles?.invalidateLinks();
+			})
+		);
+		this.registerEvent(
+			this.app.metadataCache.on('deleted', (file) => {
+				this.weiboCacheEntries.delete(file.path);
+				this.hiddenTagFiles?.onFileDeleted(file.path);
+			})
+		);
+		this.registerEvent(
+			this.app.vault.on('delete', (file) => {
+				this.weiboCacheEntries.delete(file.path);
+				this.hiddenTagFiles?.onFileDeleted(file.path);
+			})
+		);
+		this.registerEvent(
+			this.app.vault.on('rename', (file, oldPath) => {
+				this.hiddenTagFiles?.onFileRenamed(file.path, oldPath);
+				const entry = this.weiboCacheEntries.get(oldPath);
+				if (!entry) return;
+				this.weiboCacheEntries.delete(oldPath);
+				this.weiboCacheEntries.set(file.path, entry);
+			})
+		);
+
 		this.app.workspace.onLayoutReady(() => {
+			void this.rebuildWeiboCacheFilter();
+			this.hiddenTagFiles?.rebuild();
 			if (this.settingsList) {
 				this.app.workspace.getLeavesOfType(viewType).forEach((leaf) => {
 					// Restored leaves may still hold a placeholder view until
@@ -145,6 +248,188 @@ export default class CSSSettingsPlugin extends Plugin {
 				});
 			}
 		});
+	}
+
+	/** 安装元数据缓存包装层：返回的缓存里剔除落在微博话题区间内的行内标签。 */
+	private installWeiboCacheFilter(): void {
+		if (this.weiboCachePatch) return;
+		const metadataCache = this.app.metadataCache as unknown as WeiboMetadataCacheLike;
+		const originalGetCache = metadataCache.getCache;
+		const originalIterate = metadataCache.iterateFileCache;
+		const hadOwnGetCache = Object.prototype.hasOwnProperty.call(metadataCache, 'getCache');
+		const hadOwnIterate = Object.prototype.hasOwnProperty.call(metadataCache, 'iterateFileCache');
+
+		metadataCache.getCache = (path: string) => {
+			const cache = originalGetCache.call(metadataCache, path);
+			if (!cache || !this.isWeiboTopicFixEnabled()) return cache;
+			const entry = this.weiboCacheEntries.get(path);
+			return entry && entry.source === cache ? entry.filtered : cache;
+		};
+		if (typeof originalIterate === 'function') {
+			metadataCache.iterateFileCache = (callback: (path: string, cache: CachedMetadata) => void) => {
+				originalIterate.call(metadataCache, (path: string, cache: CachedMetadata) => {
+					if (this.isWeiboTopicFixEnabled()) {
+						const entry = this.weiboCacheEntries.get(path);
+						if (entry && entry.source === cache) {
+							callback(path, entry.filtered);
+							return;
+						}
+					}
+					callback(path, cache);
+				});
+			};
+		}
+
+		this.weiboCachePatch = {
+			metadataCache,
+			originalGetCache,
+			originalIterate,
+			hadOwnGetCache,
+			hadOwnIterate,
+		};
+		this.register(() => this.uninstallWeiboCacheFilter());
+	}
+
+	private uninstallWeiboCacheFilter(): void {
+		const patch = this.weiboCachePatch;
+		if (!patch) return;
+		const { metadataCache } = patch;
+		if (patch.hadOwnGetCache) metadataCache.getCache = patch.originalGetCache;
+		else delete (metadataCache as Partial<WeiboMetadataCacheLike>).getCache;
+		if (patch.originalIterate) {
+			if (patch.hadOwnIterate) metadataCache.iterateFileCache = patch.originalIterate;
+			else delete (metadataCache as Partial<WeiboMetadataCacheLike>).iterateFileCache;
+		}
+		this.weiboCachePatch = null;
+		this.weiboCacheEntries.clear();
+	}
+
+	/** 内部读取未经过滤的原始缓存（重建过滤表时用）。 */
+	private getRawCache(path: string): CachedMetadata | null {
+		const patch = this.weiboCachePatch;
+		if (!patch) return this.app.metadataCache.getCache(path);
+		return patch.originalGetCache.call(patch.metadataCache, path);
+	}
+
+	private setWeiboCacheEntry(
+		path: string,
+		cache: CachedMetadata,
+		content: string
+	): void {
+		const inline = cache.tags;
+		if (!inline || inline.length === 0) {
+			this.weiboCacheEntries.delete(path);
+			return;
+		}
+		const filteredTags = filterTagsOutsideWeibo(content, inline);
+		if (filteredTags.length === inline.length) {
+			this.weiboCacheEntries.delete(path);
+			return;
+		}
+		this.weiboCacheEntries.set(path, {
+			source: cache,
+			filtered: { ...cache, tags: filteredTags },
+		});
+	}
+
+	private async refreshWeiboCacheEntry(
+		file: TFile,
+		cache: CachedMetadata
+	): Promise<void> {
+		if (!cache.tags?.length) {
+			this.weiboCacheEntries.delete(file.path);
+			return;
+		}
+		let content: string;
+		try {
+			content = await this.app.vault.cachedRead(file);
+		} catch {
+			return;
+		}
+		if (!this.isWeiboTopicFixEnabled()) return;
+		this.setWeiboCacheEntry(file.path, cache, content);
+	}
+
+	/** 重建全库过滤表，完成后通知图谱 / 标签面板等核心消费者重绘。 */
+	private async rebuildWeiboCacheFilter(): Promise<void> {
+		const generation = ++this.weiboCacheGeneration;
+		if (!this.isWeiboTopicFixEnabled()) return;
+
+		const entries = new Map<
+			string,
+			{ source: CachedMetadata; filtered: CachedMetadata }
+		>();
+		for (const file of this.app.vault.getMarkdownFiles()) {
+			const cache = this.getRawCache(file.path);
+			if (!cache || !cache.tags || cache.tags.length === 0) continue;
+			let content: string;
+			try {
+				content = await this.app.vault.cachedRead(file);
+			} catch {
+				continue;
+			}
+			const filteredTags = filterTagsOutsideWeibo(content, cache.tags);
+			if (filteredTags.length === cache.tags.length) continue;
+			entries.set(file.path, {
+				source: cache,
+				filtered: { ...cache, tags: filteredTags },
+			});
+		}
+
+		if (generation !== this.weiboCacheGeneration) return;
+		if (!this.isWeiboTopicFixEnabled()) return;
+		this.weiboCacheEntries = entries;
+		this.notifyWeiboMetadataChanged();
+	}
+
+	/**
+	 * 触达依赖元数据缓存的核心视图（关系图谱监听 metadataCache 的 resolved
+	 * 事件重建，标签面板等也据此刷新）。
+	 */
+	private notifyWeiboMetadataChanged(): void {
+		(this.app.metadataCache as unknown as { trigger: (name: string) => void }).trigger(
+			'resolved'
+		);
+	}
+
+	/** 标签管理的隐藏标签设置变化：重建需要隐藏的文档集合并刷新文件列表 / 图谱。 */
+	refreshHiddenTagFiles(): void {
+		this.hiddenTagFiles?.rebuild();
+	}
+
+	/** 「标签」设置里的微博话题修正开关（默认开启）。 */
+	isWeiboTopicFixEnabled(): boolean {
+		return this.linter?.settings?.fixWeiboTopics !== false;
+	}
+
+	/**
+	 * 微博话题修正开关切换后刷新已打开的界面：
+	 * - 阅读视图重新渲染，让后处理器重新跑一遍（开启时还原标签、关闭时恢复）；
+	 * - 实时预览派发一次空事务，让编辑器插件按新开关重建装饰；
+	 * - 属性视图作废标签索引并按新口径重画。
+	 */
+	refreshWeiboTopicFix(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
+			const view = leaf.view;
+			if (!(view instanceof MarkdownView)) continue;
+			if (view.getMode() === 'preview') {
+				view.previewMode.rerender(true);
+			} else {
+				const cm = (view.editor as unknown as { cm?: { dispatch: (tr: object) => void } }).cm;
+				cm?.dispatch({});
+			}
+		}
+		for (const leaf of this.app.workspace.getLeavesOfType('style-tuner-properties')) {
+			const view = leaf.view as unknown as { onWeiboTopicFixChanged?: () => void };
+			view.onWeiboTopicFixChanged?.();
+		}
+		if (this.isWeiboTopicFixEnabled()) {
+			void this.rebuildWeiboCacheFilter();
+		} else {
+			// 取消可能进行中的重建；过滤层已按开关退回原始缓存，通知核心视图重绘
+			this.weiboCacheGeneration += 1;
+			this.notifyWeiboMetadataChanged();
+		}
 	}
 
 	getCSSVar(id: string) {

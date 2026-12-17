@@ -139,6 +139,8 @@ export default {
     'tag-rename-done': '已将 {COUNT} 篇笔记中的标签重命名为 #{TAG}。',
     'tag-menu-rename': "重命名",
     'tag-menu-delete': "删除",
+    'tag-visibility-hide': '隐藏使用该标签的文档',
+    'tag-visibility-show': '显示使用该标签的文档',
     'tag-delete-title': "删除标签",
     'tag-delete-subtree': "同时删除子标签（#a/x 一并移除）",
     'tag-delete-hint': "将把 #{TAG} 从 {COUNT} 篇笔记中移除（frontmatter 与正文行内）。",
@@ -310,6 +312,12 @@ export default {
   'rules': '规则',
   'yaml': 'YAML 通用样式',
 },
+    'tags': {
+      'fix-weibo-topics': {
+        'name': '修正微博话题格式（两个#夹着文字）被误识别为标签',
+        'description': '微博的 <code>#话题#</code> 格式会被 Obsidian 识别成 <code>#话题</code> 标签（正文紧跟其后时，闭合的 <code>#</code> 还会开始第二个标签）。开启后插件不再把它当标签处理：阅读视图与实时预览还原成普通文本，格式化规则不再把它当标签保护或移动，标签管理也会忽略它。默认开启，不会改写笔记原文。',
+      },
+    },
     'debug': {
       // debug-tab.ts
       'log-level': {

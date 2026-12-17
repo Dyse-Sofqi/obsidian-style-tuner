@@ -164,6 +164,8 @@ export default {
     'tag-rename-done': 'Renamed the tag to #{TAG} in {COUNT} note(s).',
     'tag-menu-rename': "Rename",
     'tag-menu-delete': "Delete",
+    'tag-visibility-hide': 'Hide notes with this tag',
+    'tag-visibility-show': 'Show notes with this tag',
     'tag-delete-title': "Delete tag",
     'tag-delete-subtree': "Also delete sub-tags (#a/x removed as well)",
     'tag-delete-hint': "This will remove #{TAG} from {COUNT} note(s), in frontmatter and inline text.",
@@ -342,6 +344,12 @@ export default {
       'remove-empty-yaml-properties': {
         'name': 'Remove properties with no value',
         'description': 'When a note is opened, delete frontmatter properties with no content: a key with nothing after the colon, an empty list `[]`, or an empty object `{}`. Lists with items, empty strings and an explicit null are kept.',
+      },
+    },
+    'tags': {
+      'fix-weibo-topics': {
+        'name': 'Fix Weibo-style topics (text wrapped in two #) being misread as tags',
+        'description': 'Obsidian reads <code>#topic#</code> as a tag named <code>#topic</code> (and the closing <code>#</code> can start a second tag when text follows). When enabled, the plugin stops treating this Weibo topic format as tags: reading view and live preview leave it as plain text, formatting rules no longer protect or move it as a tag, and the tag manager ignores it. Default on; the note content itself is never rewritten.',
       },
     },
     'debug': {

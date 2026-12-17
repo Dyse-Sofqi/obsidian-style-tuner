@@ -15,7 +15,8 @@ type TabKey =
 	| 'rule-yaml'
 	| 'rule-content'
 	| 'rule-spacing'
-	| 'rule-custom';
+	| 'rule-custom'
+	| 'tags';
 
 type LinterSettingsTab = NonNullable<CSSSettingsPlugin['linter']>['settingsTab'];
 
@@ -30,6 +31,7 @@ const LINTER_TABS: {
 	{ key: 'rule-content', labelKey: 'Content Rules', getDefs: (tab) => tab.getContentRulesDefinitions() },
 	{ key: 'rule-spacing', labelKey: 'Blank-line Rules', getDefs: (tab) => tab.getRuleCategoryDefinitions(RuleType.SPACING) },
 	{ key: 'rule-custom', labelKey: 'Custom Rules', getDefs: (tab) => tab.getCustomRulesDefinitions() },
+	{ key: 'tags', labelKey: 'Tags', getDefs: (tab) => tab.getTagDefinitions() },
 ];
 
 /**

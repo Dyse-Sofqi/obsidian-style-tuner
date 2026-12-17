@@ -432,6 +432,51 @@
   text-align: right;
 }
 
+/* 标签管理列表的图标开关列：眼睛（显示）/ 眼睛带斜线（隐藏该标签的文档） */
+.style-tuner-properties-view .style-tuner-tag-visibility {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: var(--radius-s, 4px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.style-tuner-properties-view .style-tuner-tag-visibility:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.style-tuner-properties-view .style-tuner-tag-visibility.is-hidden {
+  color: var(--text-muted);
+}
+
+.style-tuner-properties-view .style-tuner-tag-visibility .svg-icon {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+/* 隐藏状态的标签行：标签名弱化，眼睛带斜线（图标本体由 setIcon 切到 eye-off） */
+.style-tuner-properties-view .style-tuner-properties-stat-row.is-tag-hidden .style-tuner-property-stat-name {
+  color: var(--text-muted);
+}
+
+/* 隐藏标签命中的文档在核心文件列表中不显示（主插件给对应 .nav-file-title
+   与 .nav-file 行加类；用 !important 盖过文件列表的默认 display） */
+.nav-file-title.style-tuner-hidden-by-tag,
+.nav-file.style-tuner-hidden-by-tag {
+  display: none !important;
+}
+
 /* 批量操作历史条：撤回 / 重做两个图标按钮，页签栏正下方；仅在属性管理 /
    标签管理页签显示（文档属性页签全是单文档操作），无可应用记录时按钮半透明禁用。
    两个页签的批量操作共用一份历史 */

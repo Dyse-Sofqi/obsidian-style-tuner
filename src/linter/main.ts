@@ -6,6 +6,8 @@ import dedent from 'ts-dedent';
 import { stripCr } from './utils/strings';
 import { normalizeYamlAttributeEntries } from './utils/yaml-attributes';
 import { removeEmptyYamlProperties } from './utils/empty-yaml-properties';
+import { setWeiboTopicFixEnabled } from './utils/weibo-topics';
+import { normalizeHiddenTags, normalizeTagName } from './utils/hidden-tags';
 import { diffToEditorChanges } from './utils/editor-changes';
 import { logInfo, logError, logDebug, setLogLevel, logWarn, setCollectLogs, clearLogs, convertNumberToLogLevel } from './utils/logger';
 import { moment } from 'obsidian';
@@ -217,6 +219,8 @@ export default class LinterPlugin {
     // carry the removed lintCommands array; drop it so it is not saved back.
     delete data?.lintCommands;
     this.settings = Object.assign({}, DEFAULT_SETTINGS, data) as LinterSettings;
+    // 微博话题修正默认开启；设置同步到各纯逻辑模块（规则忽略区、标签索引共用）
+    setWeiboTopicFixEnabled(this.settings.fixWeiboTopics !== false);
     // `Object.assign` is shallow: a saved `ruleConfigs` replaces
     // `DEFAULT_SETTINGS.ruleConfigs` wholesale, so rules added after that file
     // was written have no entry at all. Fill the gaps here, before any listener
@@ -248,6 +252,84 @@ export default class LinterPlugin {
 
     this.removeDiffPreviewCommands();
     this.app.workspace.detachLeavesOfType(diffPreviewViewType);
+  }
+
+  /** 「标签」设置里的开关变化：通知宿主刷新阅读 / 实时预览与已打开的属性视图。 */
+  onWeiboTopicFixChanged(): void {
+    const host = this.host as unknown as { refreshWeiboTopicFix?: () => void };
+    host.refreshWeiboTopicFix?.();
+  }
+
+  /** 标签管理里当前被隐藏（眼睛关闭）的标签，已归一化去重。 */
+  getHiddenTags(): string[] {
+    return normalizeHiddenTags(this.settings.hiddenTags);
+  }
+
+  /** 某个标签当前是否处于隐藏状态（大小写不敏感精确匹配）。 */
+  isTagHidden(tag: string): boolean {
+    return this.getHiddenTags().includes(normalizeTagName(tag));
+  }
+
+  /** 隐藏 / 显示使用某标签的文档：写设置、落盘并通知宿主刷新文件列表与图谱。 */
+  async setTagHidden(tag: string, hidden: boolean): Promise<void> {
+    const normalized = normalizeTagName(tag);
+    if (!normalized) return;
+    const current = this.getHiddenTags();
+    const next = new Set(current);
+    if (hidden) next.add(normalized);
+    else next.delete(normalized);
+    const nextList = [...next];
+    if (nextList.length === current.length && next.has(normalized) === current.includes(normalized)) {
+      return;
+    }
+    this.settings.hiddenTags = nextList;
+    await this.saveSettings();
+    this.onHiddenTagsChanged();
+  }
+
+  /** 标签被批量重命名后，把隐藏列表里的旧名迁移到新名（可含子标签）。 */
+  async renameHiddenTag(oldTag: string, newTag: string, includeSubtree: boolean): Promise<void> {
+    const oldLower = normalizeTagName(oldTag);
+    const newLower = normalizeTagName(newTag);
+    if (!oldLower || !newLower) return;
+    const current = this.getHiddenTags();
+    let changed = false;
+    const next = current.map((hidden) => {
+      if (hidden === oldLower) {
+        changed = true;
+        return newLower;
+      }
+      if (includeSubtree && hidden.startsWith(`${oldLower}/`)) {
+        changed = true;
+        return `${newLower}${hidden.slice(oldLower.length)}`;
+      }
+      return hidden;
+    });
+    if (!changed) return;
+    this.settings.hiddenTags = normalizeHiddenTags(next);
+    await this.saveSettings();
+    this.onHiddenTagsChanged();
+  }
+
+  /** 标签被批量删除后，把对应的隐藏项一并移除（可含子标签）。 */
+  async removeHiddenTag(tag: string, includeSubtree: boolean): Promise<void> {
+    const lower = normalizeTagName(tag);
+    if (!lower) return;
+    const current = this.getHiddenTags();
+    const next = current.filter(
+      (hidden) =>
+        hidden !== lower &&
+        !(includeSubtree && hidden.startsWith(`${lower}/`))
+    );
+    if (next.length === current.length) return;
+    this.settings.hiddenTags = next;
+    await this.saveSettings();
+    this.onHiddenTagsChanged();
+  }
+
+  private onHiddenTagsChanged(): void {
+    const host = this.host as unknown as { refreshHiddenTagFiles?: () => void };
+    host.refreshHiddenTagFiles?.();
   }
 
   async saveSettings() {

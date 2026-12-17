@@ -10,6 +10,11 @@ import {
   type TextEdit,
 } from './tag-rename';
 import { logWarn } from './logger';
+import {
+  findWeiboTopicRanges,
+  isWeiboTopicFixEnabled,
+  positionInWeiboRanges,
+} from './weibo-topics';
 
 /**
  * 全库标签的索引（按使用笔记数排序）。
@@ -24,43 +29,150 @@ import { logWarn } from './logger';
  */
 export class VaultTagIndex {
   private cache: VaultTagStat[] | null = null;
+  private pending: Promise<VaultTagStat[]> | null = null;
+  private perFileTags = new Map<string, string[]>();
+  private generation = 0;
 
   constructor(private readonly app: App) {}
 
   /** 元数据变化后调用；下次取值时重建。 */
   invalidate(): void {
+    this.generation += 1;
     this.cache = null;
+    this.pending = null;
+    this.perFileTags.clear();
+  }
+
+  /** 最近一次建好的缓存（尚未建好时为空数组，供同步回调取用）。 */
+  getCached(): VaultTagStat[] {
+    return this.cache ?? [];
   }
 
   /** 全库标签统计，已按使用笔记数从高到低排序。 */
-  get(): VaultTagStat[] {
-    if (!this.cache) this.cache = this.build();
-    return this.cache;
+  async get(): Promise<VaultTagStat[]> {
+    if (this.cache) return this.cache;
+    if (this.pending) return this.pending;
+
+    const generation = this.generation;
+    const loading = this.build(generation);
+    this.pending = loading;
+    try {
+      const result = await loading;
+      if (generation === this.generation) this.cache = result;
+      return result;
+    } finally {
+      if (this.pending === loading) this.pending = null;
+    }
   }
 
-  private build(): VaultTagStat[] {
+  /** 使用某标签的笔记数（内存口径，大小写不敏感，可含子树）。 */
+  countFilesUsingTag(tagLower: string, includeSubtree: boolean): number {
+    let count = 0;
+    for (const tags of this.perFileTags.values()) {
+      if (tags.some((tag) => tagMatches(tag, tagLower, includeSubtree))) count += 1;
+    }
+    return count;
+  }
+
+  private async build(generation: number): Promise<VaultTagStat[]> {
     const perFile: string[][] = [];
+    const perFileTags = new Map<string, string[]>();
+    const fixEnabled = isWeiboTopicFixEnabled();
 
     for (const file of this.app.vault.getMarkdownFiles()) {
       const cache = this.app.metadataCache.getFileCache(file);
       if (!cache) continue;
 
-      const seen = new Set<string>();
-      const tags: string[] = [];
-      for (const raw of getAllTags(cache) ?? []) {
-        const tag = raw.replace(/^#+/, '').trim();
-        if (!tag) continue;
-
-        const lower = tag.toLowerCase();
-        if (seen.has(lower)) continue;
-        seen.add(lower);
-        tags.push(tag);
-      }
+      const tags = await collectTagsForFile(this.app, file, cache, fixEnabled);
+      perFileTags.set(file.path, tags.map((tag) => tag.toLowerCase()));
       perFile.push(tags);
     }
 
+    if (generation === this.generation) this.perFileTags = perFileTags;
     return rankVaultTags(perFile);
   }
+}
+
+function stripHash(raw: string): string {
+  return raw.replace(/^#+/, '').trim();
+}
+
+/** 只要 frontmatter 里的标签（行内标签由 cache.tags 单独过滤）。 */
+function getFrontmatterTags(cache: CachedMetadata): string[] {
+  if (!cache.frontmatter) return [];
+  return getAllTags({ frontmatter: cache.frontmatter } as CachedMetadata) ?? [];
+}
+
+/** 一篇笔记的全部标签：frontmatter 原样 + 行内标签（开启修正时剔除微博话题）。 */
+async function collectTagsForFile(
+  app: App,
+  file: TFile,
+  cache: CachedMetadata,
+  fixEnabled: boolean
+): Promise<string[]> {
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  const push = (raw: string): void => {
+    const tag = stripHash(raw);
+    if (!tag) return;
+    const lower = tag.toLowerCase();
+    if (seen.has(lower)) return;
+    seen.add(lower);
+    tags.push(tag);
+  };
+
+  for (const raw of getFrontmatterTags(cache)) push(raw);
+
+  let inline = cache.tags ?? [];
+  if (fixEnabled && inline.length > 0) {
+    let content: string | null = null;
+    try {
+      content = await app.vault.cachedRead(file);
+    } catch {
+      content = null;
+    }
+    if (content !== null) {
+      const ranges = findWeiboTopicRanges(content);
+      inline = inline.filter(
+        (cached) => !positionInWeiboRanges(content, cached.position, ranges)
+      );
+    }
+  }
+  for (const cached of inline) push(cached.tag);
+
+  return tags;
+}
+
+/** 该笔记是否真的用到了某标签（开启修正时忽略微博话题里的行内误判）。 */
+async function fileUsesTagFiltered(
+  app: App,
+  file: TFile,
+  cache: CachedMetadata,
+  tagLower: string,
+  includeSubtree: boolean
+): Promise<boolean> {
+  for (const raw of getFrontmatterTags(cache)) {
+    if (tagMatches(stripHash(raw).toLowerCase(), tagLower, includeSubtree)) return true;
+  }
+  const inline = cache.tags ?? [];
+  if (inline.length === 0) return false;
+
+  const matches = (raw: string): boolean =>
+    tagMatches(stripHash(raw).toLowerCase(), tagLower, includeSubtree);
+  if (!isWeiboTopicFixEnabled()) return inline.some((cached) => matches(cached.tag));
+
+  let content: string;
+  try {
+    content = await app.vault.cachedRead(file);
+  } catch {
+    return inline.some((cached) => matches(cached.tag));
+  }
+  const ranges = findWeiboTopicRanges(content);
+  return inline.some(
+    (cached) =>
+      matches(cached.tag) &&
+      !positionInWeiboRanges(content, cached.position, ranges)
+  );
 }
 
 /** 缓存里是否用了某个标签（frontmatter 与行内都算，大小写不敏感，含子树语义）。 */
@@ -149,7 +261,9 @@ export async function renameVaultTag(
   for (const file of app.vault.getMarkdownFiles()) {
     const cache = app.metadataCache.getFileCache(file);
     if (!cache) continue;
-    if (fileUsesTag(cache, oldLower, includeSubtree)) targets.push({ file, cache });
+    if (await fileUsesTagFiltered(app, file, cache, oldLower, includeSubtree)) {
+      targets.push({ file, cache });
+    }
   }
 
   let done = 0;
@@ -166,7 +280,12 @@ export async function renameVaultTag(
       try {
         await app.vault.process(file, (content) => {
           const edits: TextEdit[] = [];
+          const weiboRanges = isWeiboTopicFixEnabled() ? findWeiboTopicRanges(content) : [];
           for (const cached of cache.tags ?? []) {
+            // 开启微博话题修正时，`#话题#` 里被误判的标签不参与重命名
+            if (weiboRanges.length > 0 && positionInWeiboRanges(content, cached.position, weiboRanges)) {
+              continue;
+            }
             const body = cached.tag.replace(/^#+/, '');
             const lower = body.toLowerCase();
             // 精确命中换成新名字；子树命中换成「新前缀 + 原后缀」（层级部分的
@@ -188,7 +307,7 @@ export async function renameVaultTag(
             if (end === null || end < start) continue;
             edits.push({ start, end, text });
           }
-          return applyTextEdits(content, edits);
+          return edits.length === 0 ? content : applyTextEdits(content, edits);
         });
       } catch (error) {
         fileFailed = true;
@@ -265,7 +384,9 @@ export async function deleteVaultTag(
 	for (const file of app.vault.getMarkdownFiles()) {
 		const cache = app.metadataCache.getFileCache(file);
 		if (!cache) continue;
-		if (fileUsesTag(cache, oldLower, includeSubtree)) targets.push({ file, cache });
+		if (await fileUsesTagFiltered(app, file, cache, oldLower, includeSubtree)) {
+			targets.push({ file, cache });
+		}
 	}
 
 	let done = 0;
@@ -281,7 +402,12 @@ export async function deleteVaultTag(
 			try {
 				await app.vault.process(file, (content) => {
 					const edits: TextEdit[] = [];
+					const weiboRanges = isWeiboTopicFixEnabled() ? findWeiboTopicRanges(content) : [];
 					for (const cached of cache.tags ?? []) {
+						// 开启微博话题修正时，`#话题#` 里被误判的标签不参与删除
+						if (weiboRanges.length > 0 && positionInWeiboRanges(content, cached.position, weiboRanges)) {
+							continue;
+						}
 						const body = cached.tag.replace(/^#+/, '');
 						if (!tagMatches(body.toLowerCase(), oldLower, includeSubtree)) continue;
 						const start = offsetAtLineCol(
@@ -296,7 +422,7 @@ export async function deleteVaultTag(
 						const trimmedStart = start > 0 && content[start - 1] === ' ' ? start - 1 : start;
 						edits.push({ start: trimmedStart, end, text: '' });
 					}
-					return applyTextEdits(content, edits);
+					return edits.length === 0 ? content : applyTextEdits(content, edits);
 				});
 			} catch (error) {
 				fileFailed = true;

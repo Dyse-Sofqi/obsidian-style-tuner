@@ -3,6 +3,7 @@ import RuleBuilder, {DropdownOptionBuilder, ExampleBuilder, OptionBuilderBase, L
 import dedent from 'ts-dedent';
 import {IgnoreTypes} from '../utils/ignore-types';
 import {tagWithLeadingWhitespaceRegex} from '../utils/regex';
+import {findWeiboTopicRanges, isWeiboTopicFixEnabled, overlapsWeiboRange} from '../utils/weibo-topics';
 import {ProtectedRanges} from '../utils/protected-ranges';
 import {textReplacement} from '../utils/strings';
 import {applyNonOverlappingReplacements, getEditsBetween} from '../utils/text-edits';
@@ -54,8 +55,17 @@ export default class MoveTagsToYaml extends RuleBuilder<MoveTagsToYamlOptions> {
     const bodyProjection = protectedRanges.combinedWith([IgnoreTypes.yaml]).projection();
     // need to ignore YAML when getting regex matches to avoid improper matches with YAML contents
     // https://github.com/platers/obsidian-linter/issues/661
+    const weiboRanges = isWeiboTopicFixEnabled() ? findWeiboTopicRanges(bodyProjection.text) : [];
     const tagMatches = [...bodyProjection.text.matchAll(tagWithLeadingWhitespaceRegex)].filter((match) => {
-      return bodyProjection.editRangeToSource({startIndex: match.index, endIndex: match.index + match[0].length}) !== undefined;
+      if (bodyProjection.editRangeToSource({startIndex: match.index, endIndex: match.index + match[0].length}) === undefined) {
+        return false;
+      }
+      if (weiboRanges.length > 0) {
+        const startIndex = match.index + match[1].length;
+        const endIndex = startIndex + match[2].length;
+        if (overlapsWeiboRange(weiboRanges, startIndex, endIndex)) return false;
+      }
+      return true;
     });
     const tags = tagMatches.map((match) => match[2]);
 

@@ -1,6 +1,7 @@
 import {obsidianMultilineCommentRegex, tagWithLeadingWhitespaceRegex, wikiLinkRegex, yamlRegex, genericLinkRegex, urlRegex, anchorTagRegex, templaterCommandRegex, footnoteDefinitionIndicatorAtStartOfLine} from './regex';
 import {getAllCustomIgnoreSectionsInText, getAllTablesInText, MDAstTypes} from './mdast';
 import {registerCanonicalIgnoreTypeOrder} from './ignore-type-metadata';
+import {findWeiboTopicRanges, isWeiboTopicFixEnabled, overlapsWeiboRange} from './weibo-topics';
 
 export type TextRange = {startIndex: number, endIndex: number};
 // Custom range finders describe regions that are not an mdast type or a whole regex match.
@@ -46,9 +47,15 @@ export const IgnoreTypes: Record<string, IgnoreType> = {
  */
 function findTagRanges(text: string): TextRange[] {
   const ranges: TextRange[] = [];
+  // 开启微博话题修正时，`#话题#` 里的 `#话题` 不算标签，规则不再把它当标签保护
+  const weiboRanges = isWeiboTopicFixEnabled() ? findWeiboTopicRanges(text) : [];
   for (const match of text.matchAll(tagWithLeadingWhitespaceRegex)) {
     const startIndex = match.index + match[1].length;
-    ranges.push({startIndex, endIndex: startIndex + match[2].length});
+    const endIndex = startIndex + match[2].length;
+    if (weiboRanges.length > 0 && overlapsWeiboRange(weiboRanges, startIndex, endIndex)) {
+      continue;
+    }
+    ranges.push({startIndex, endIndex});
   }
 
   return ranges;
