@@ -201,6 +201,9 @@ export default class LinterPlugin {
     logInfo(getTextInLanguage('logs.plugin-unload'));
     this.isEnabled = false;
 
+    // 防抖窗口（5 秒）里还没落盘的设置改动，卸载前立即写出
+    await this.saveSettingsDebounce.run();
+
     for (const eventRef of this.eventRefs) {
       this.app.workspace.offref(eventRef);
     }
@@ -219,8 +222,8 @@ export default class LinterPlugin {
     // carry the removed lintCommands array; drop it so it is not saved back.
     delete data?.lintCommands;
     this.settings = Object.assign({}, DEFAULT_SETTINGS, data) as LinterSettings;
-    // 微博话题修正默认开启；设置同步到各纯逻辑模块（规则忽略区、标签索引共用）
-    setWeiboTopicFixEnabled(this.settings.fixWeiboTopics !== false);
+    // 微博话题修正默认关闭；设置同步到各纯逻辑模块（规则忽略区、标签索引共用）
+    setWeiboTopicFixEnabled(this.settings.fixWeiboTopics === true);
     // `Object.assign` is shallow: a saved `ruleConfigs` replaces
     // `DEFAULT_SETTINGS.ruleConfigs` wholesale, so rules added after that file
     // was written have no entry at all. Fill the gaps here, before any listener
@@ -283,7 +286,7 @@ export default class LinterPlugin {
       return;
     }
     this.settings.hiddenTags = nextList;
-    await this.saveSettings();
+    await this.saveSettingsNow();
     this.onHiddenTagsChanged();
   }
 
@@ -307,7 +310,7 @@ export default class LinterPlugin {
     });
     if (!changed) return;
     this.settings.hiddenTags = normalizeHiddenTags(next);
-    await this.saveSettings();
+    await this.saveSettingsNow();
     this.onHiddenTagsChanged();
   }
 
@@ -323,7 +326,7 @@ export default class LinterPlugin {
     );
     if (next.length === current.length) return;
     this.settings.hiddenTags = next;
-    await this.saveSettings();
+    await this.saveSettingsNow();
     this.onHiddenTagsChanged();
   }
 
@@ -338,6 +341,21 @@ export default class LinterPlugin {
     this.updatePasteOverrideStatus();
     this.updateDiffPreviewViewStatus();
     // 「要插入的键」改过之后，已打开的属性视图要重读这份标准属性清单
+    this.refreshPropertiesViews();
+  }
+
+  /**
+   * 立即落盘并等写完（跳过 5 秒防抖）。
+   *
+   * 标签管理的眼睛开关、标签重命名 / 删除时的隐藏项迁移都是离散动作：
+   * 用户点完可能马上重启 Obsidian，走防抖会丢掉最后一次状态。
+   */
+  async saveSettingsNow() {
+    this.saveSettingsDebounce.cancel();
+    await this.saveData(this.settings);
+
+    this.updatePasteOverrideStatus();
+    this.updateDiffPreviewViewStatus();
     this.refreshPropertiesViews();
   }
 

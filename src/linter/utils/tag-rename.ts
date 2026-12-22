@@ -37,8 +37,21 @@ export interface TextEdit {
  *
  * 行按 `\n` 切（与 Obsidian 缓存一致），CRLF 文件的 `\r` 归在行尾、不影响下一行
  * 的起点。定位越界（文件在缓存生成后被改过）返回 `null`，调用方放弃该处。
+ *
+ * 同一篇文档要换算多个位置时，先 `buildLineStarts(content)` 一次并传入
+ * `lineStarts`，避免每次调用都从头数行（长文档上那是 O(位置数 × 行数)）。
  */
-export function offsetAtLineCol(content: string, line: number, col: number): number | null {
+export function offsetAtLineCol(
+  content: string,
+  line: number,
+  col: number,
+  lineStarts?: readonly number[]
+): number | null {
+  if (lineStarts) {
+    if (!Number.isInteger(line) || line < 0 || line >= lineStarts.length) return null;
+    const target = lineStarts[line] + col;
+    return target <= content.length ? target : null;
+  }
   let offset = 0;
   let current = 0;
   while (current < line) {

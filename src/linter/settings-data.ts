@@ -38,7 +38,7 @@ export interface LinterSettings {
   removeEmptyYamlProperties: boolean;
   /**
    * 修正微博话题格式（两个 `#` 夹着文字，如 `#话题#`）被误识别为标签。
-   * 默认开启：仅在渲染 / 标签识别层面修正，不改写笔记内容。
+   * 默认关闭：开启后仅在渲染 / 标签识别层面修正，不改写笔记内容。
    */
   fixWeiboTopics: boolean;
   /**
@@ -71,7 +71,7 @@ export const DEFAULT_SETTINGS: Partial<LinterSettings> = {
   displayChanged: true,
   enableDiffPreviewView: true,
   removeEmptyYamlProperties: false,
-  fixWeiboTopics: true,
+  fixWeiboTopics: false,
   hiddenTags: [],
   suppressLintAllFilesConfirmationModal: false,
   suppressLintAllFilesInFolderConfirmationModal: false,

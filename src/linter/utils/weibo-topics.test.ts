@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildLineStarts,
   filterTagsOutsideWeibo,
   findWeiboTopicRanges,
+  offsetAtLineColFromStarts,
   overlapsWeiboRange,
   positionInWeiboRanges,
   setWeiboTopicFixEnabled,
@@ -123,12 +125,12 @@ describe('positionInWeiboRanges', () => {
 });
 
 describe('开关默认值', () => {
-  it('默认开启，可关闭再打开', () => {
-    expect(isWeiboTopicFixEnabled()).toBe(true);
-    setWeiboTopicFixEnabled(false);
+  it('默认关闭，可开启再关闭', () => {
     expect(isWeiboTopicFixEnabled()).toBe(false);
     setWeiboTopicFixEnabled(true);
     expect(isWeiboTopicFixEnabled()).toBe(true);
+    setWeiboTopicFixEnabled(false);
+    expect(isWeiboTopicFixEnabled()).toBe(false);
   });
 });
 
@@ -145,5 +147,59 @@ describe('filterTagsOutsideWeibo', () => {
 
   it('没有话题时原样返回全部标签', () => {
     expect(filterTagsOutsideWeibo('真实标签 #book', [tags[1]])).toEqual([tags[1]]);
+  });
+
+  it('长文档（大量行 / 大量话题）下结果与逐标签判断一致', () => {
+    const lines: string[] = [];
+    for (let i = 0; i < 2000; i++) {
+      lines.push(i % 50 === 0 ? `#话题${i}# 正文 #tag${i}` : `第 ${i} 行普通正文`);
+    }
+    const longText = lines.join('\n');
+    const longTags: { tag: string; position: { start: { line: number; col: number }; end: { line: number; col: number } } }[] = [];
+    for (let i = 0; i < 2000; i += 50) {
+      const lineStart = longText.indexOf(`#话题${i}#`);
+      const line = longText.slice(0, lineStart).split('\n').length - 1;
+      const col = lineStart - (longText.lastIndexOf('\n', lineStart - 1) + 1);
+      longTags.push({
+        tag: `#话题${i}`,
+        position: { start: { line, col }, end: { line, col: col + `#话题${i}`.length } },
+      });
+      const tagStart = longText.indexOf(`#tag${i}`, lineStart);
+      const tagCol = tagStart - (longText.lastIndexOf('\n', tagStart - 1) + 1);
+      longTags.push({
+        tag: `#tag${i}`,
+        position: { start: { line, col: tagCol }, end: { line, col: tagCol + `#tag${i}`.length } },
+      });
+    }
+    const filtered = filterTagsOutsideWeibo(longText, longTags);
+    expect(filtered.map((t) => t.tag)).toEqual(
+      longTags.filter((t) => t.tag.startsWith('#tag')).map((t) => t.tag)
+    );
+  });
+});
+
+describe('buildLineStarts / offsetAtLineColFromStarts', () => {
+  it('行起点表与逐行 indexOf 的结果一致（含 CRLF 与越界）', () => {
+    const text = 'ab\ncd\r\nef';
+    const starts = buildLineStarts(text);
+    expect(starts).toEqual([0, 3, 7]);
+    expect(offsetAtLineColFromStarts(starts, text.length, 0, 1)).toBe(1);
+    expect(offsetAtLineColFromStarts(starts, text.length, 1, 0)).toBe(3);
+    expect(offsetAtLineColFromStarts(starts, text.length, 2, 2)).toBe(9);
+    expect(offsetAtLineColFromStarts(starts, text.length, 3, 0)).toBeNull();
+    expect(offsetAtLineColFromStarts(starts, text.length, 2, 99)).toBeNull();
+    expect(offsetAtLineColFromStarts(starts, text.length, -1, 0)).toBeNull();
+  });
+
+  it('传入行起点表时 positionInWeiboRanges 与不传时结果一致', () => {
+    const text = '第一行\n今天#话题#正文\n#tag';
+    const ranges = findWeiboTopicRanges(text);
+    const starts = buildLineStarts(text);
+    const posIn = { start: { line: 1, col: 2 }, end: { line: 1, col: 6 } };
+    const posOut = { start: { line: 2, col: 0 }, end: { line: 2, col: 4 } };
+    expect(positionInWeiboRanges(text, posIn, ranges, starts)).toBe(true);
+    expect(positionInWeiboRanges(text, posIn, ranges)).toBe(true);
+    expect(positionInWeiboRanges(text, posOut, ranges, starts)).toBe(false);
+    expect(positionInWeiboRanges(text, posOut, ranges)).toBe(false);
   });
 });

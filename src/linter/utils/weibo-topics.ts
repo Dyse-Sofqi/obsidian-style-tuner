@@ -5,7 +5,7 @@
  * 只是结束符，紧跟文字时它还会开始第二个标签），于是微博话题会混进标签
  * 管理、被格式化规则当作标签处理，在阅读视图 / 实时预览里也显示成标签。
  *
- * `fixWeiboTopics` 设置默认开启：开启时本模块帮助插件各处把这类文本从
+ * `fixWeiboTopics` 设置默认关闭：开启时本模块帮助插件各处把这类文本从
  * 「标签」里排除；关闭后所有逻辑退回原有行为（完全按 Obsidian 的标签口径）。
  *
  * 纯逻辑模块，不依赖 obsidian，单测直接覆盖。
@@ -28,11 +28,11 @@ const WEIBO_TOPIC_REGEX = /#([^\s#]+)#/g;
 /** Obsidian 标签本体允许的字符（用于闭合 `#` 后紧跟正文时把第二个标签一起覆盖）。 */
 const TAG_BODY_CHAR = /[\p{L}\p{N}_\-/\p{Extended_Pictographic}]/u;
 
-let fixEnabled = true;
+let fixEnabled = false;
 
-/** 由 linter 设置的加载 / 切换同步过来；默认开启。 */
+/** 由 linter 设置的加载 / 切换同步过来；默认关闭。 */
 export function setWeiboTopicFixEnabled(enabled: boolean): void {
-  fixEnabled = enabled !== false;
+  fixEnabled = enabled === true;
 }
 
 export function isWeiboTopicFixEnabled(): boolean {
@@ -91,6 +91,36 @@ export function overlapsWeiboRange(
   return false;
 }
 
+/**
+ * 预计算每一行行首的绝对下标（`lineStarts[line]` 即该行第 0 列的偏移）。
+ *
+ * 一篇长文档里往往有成百上千个行内标签，而缓存里给的是 (line, col)。
+ * 如果每个标签都从头 `indexOf('\n')` 数行，复杂度是「标签数 × 行数」——
+ * 13 MB、几百个微博话题的小说实测要卡 7 秒。整篇扫一遍建好行起点表后，
+ * 每个位置就是 O(1) 的查表。
+ */
+export function buildLineStarts(text: string): number[] {
+  const starts = [0];
+  let index = text.indexOf('\n');
+  while (index !== -1) {
+    starts.push(index + 1);
+    index = text.indexOf('\n', index + 1);
+  }
+  return starts;
+}
+
+/** 用行起点表把 (line, col) 换算成绝对下标；越界返回 null。 */
+export function offsetAtLineColFromStarts(
+  lineStarts: readonly number[],
+  textLength: number,
+  line: number,
+  col: number
+): number | null {
+  if (!Number.isInteger(line) || line < 0 || line >= lineStarts.length) return null;
+  const target = lineStarts[line] + col;
+  return target <= textLength ? target : null;
+}
+
 /** `line` / `col` 从 0 开始，与 Obsidian 缓存的位置口径一致；越界返回 null。 */
 function offsetAtLineCol(text: string, line: number, col: number): number | null {
   let offset = 0;
@@ -110,15 +140,25 @@ export interface SourcePosition {
   end: { line: number; col: number };
 }
 
-/** Obsidian 缓存里的标签位置是否落在某个微博话题里。 */
+/**
+ * Obsidian 缓存里的标签位置是否落在某个微博话题里。
+ *
+ * 批量判断时（成百上千个标签）请先建一次 `buildLineStarts(text)` 并通过
+ * `lineStarts` 传入，否则每次调用都会从头数行，长文档会退化成 O(标签 × 行)。
+ */
 export function positionInWeiboRanges(
   text: string,
   position: SourcePosition,
-  ranges: readonly WeiboRange[]
+  ranges: readonly WeiboRange[],
+  lineStarts?: readonly number[]
 ): boolean {
   if (ranges.length === 0) return false;
-  const start = offsetAtLineCol(text, position.start.line, position.start.col);
-  const end = offsetAtLineCol(text, position.end.line, position.end.col);
+  const start = lineStarts
+    ? offsetAtLineColFromStarts(lineStarts, text.length, position.start.line, position.start.col)
+    : offsetAtLineCol(text, position.start.line, position.start.col);
+  const end = lineStarts
+    ? offsetAtLineColFromStarts(lineStarts, text.length, position.end.line, position.end.col)
+    : offsetAtLineCol(text, position.end.line, position.end.col);
   if (start === null || end === null || end < start) return false;
   return overlapsWeiboRange(ranges, start, end);
 }
@@ -134,5 +174,6 @@ export function filterTagsOutsideWeibo<T extends { position: SourcePosition }>(
   if (tags.length === 0) return [];
   const ranges = findWeiboTopicRanges(text);
   if (ranges.length === 0) return [...tags];
-  return tags.filter((tag) => !positionInWeiboRanges(text, tag.position, ranges));
+  const lineStarts = buildLineStarts(text);
+  return tags.filter((tag) => !positionInWeiboRanges(text, tag.position, ranges, lineStarts));
 }

@@ -68,10 +68,16 @@ export class SettingTab extends PluginSettingTab {
   async setControlValue(key: string, value: unknown): Promise<void> {
     setPath(this.plugin.settings, key, value);
     if (key === 'fixWeiboTopics') {
-      setWeiboTopicFixEnabled(value !== false);
+      setWeiboTopicFixEnabled(value === true);
       this.plugin.onWeiboTopicFixChanged();
     }
-    await this.plugin.saveSettings();
+    // 开关是离散动作，用户点完可能马上重启 Obsidian：立即落盘并等写完，
+    // 不走 5 秒防抖；文本 / 数字输入仍走防抖，避免连续输入频繁写盘。
+    if (key === 'fixWeiboTopics' || typeof value === 'boolean') {
+      await this.plugin.saveSettingsNow();
+    } else {
+      await this.plugin.saveSettings();
+    }
   }
 
   /**

@@ -11,9 +11,9 @@ import {
 } from './tag-rename';
 import { logWarn } from './logger';
 import {
-  findWeiboTopicRanges,
+  buildLineStarts,
+  filterTagsOutsideWeibo,
   isWeiboTopicFixEnabled,
-  positionInWeiboRanges,
 } from './weibo-topics';
 
 /**
@@ -132,10 +132,7 @@ async function collectTagsForFile(
       content = null;
     }
     if (content !== null) {
-      const ranges = findWeiboTopicRanges(content);
-      inline = inline.filter(
-        (cached) => !positionInWeiboRanges(content, cached.position, ranges)
-      );
+      inline = filterTagsOutsideWeibo(content, inline);
     }
   }
   for (const cached of inline) push(cached.tag);
@@ -167,12 +164,7 @@ async function fileUsesTagFiltered(
   } catch {
     return inline.some((cached) => matches(cached.tag));
   }
-  const ranges = findWeiboTopicRanges(content);
-  return inline.some(
-    (cached) =>
-      matches(cached.tag) &&
-      !positionInWeiboRanges(content, cached.position, ranges)
-  );
+  return filterTagsOutsideWeibo(content, inline).some((cached) => matches(cached.tag));
 }
 
 /** 缓存里是否用了某个标签（frontmatter 与行内都算，大小写不敏感，含子树语义）。 */
@@ -280,12 +272,11 @@ export async function renameVaultTag(
       try {
         await app.vault.process(file, (content) => {
           const edits: TextEdit[] = [];
-          const weiboRanges = isWeiboTopicFixEnabled() ? findWeiboTopicRanges(content) : [];
-          for (const cached of cache.tags ?? []) {
-            // 开启微博话题修正时，`#话题#` 里被误判的标签不参与重命名
-            if (weiboRanges.length > 0 && positionInWeiboRanges(content, cached.position, weiboRanges)) {
-              continue;
-            }
+          const lineStarts = buildLineStarts(content);
+          const inlineTags = isWeiboTopicFixEnabled()
+            ? filterTagsOutsideWeibo(content, cache.tags ?? [])
+            : cache.tags ?? [];
+          for (const cached of inlineTags) {
             const body = cached.tag.replace(/^#+/, '');
             const lower = body.toLowerCase();
             // 精确命中换成新名字；子树命中换成「新前缀 + 原后缀」（层级部分的
@@ -300,10 +291,16 @@ export async function renameVaultTag(
             const start = offsetAtLineCol(
               content,
               cached.position.start.line,
-              cached.position.start.col
+              cached.position.start.col,
+              lineStarts
             );
             if (start === null) continue;
-            const end = offsetAtLineCol(content, cached.position.end.line, cached.position.end.col);
+            const end = offsetAtLineCol(
+              content,
+              cached.position.end.line,
+              cached.position.end.col,
+              lineStarts
+            );
             if (end === null || end < start) continue;
             edits.push({ start, end, text });
           }
@@ -402,21 +399,26 @@ export async function deleteVaultTag(
 			try {
 				await app.vault.process(file, (content) => {
 					const edits: TextEdit[] = [];
-					const weiboRanges = isWeiboTopicFixEnabled() ? findWeiboTopicRanges(content) : [];
-					for (const cached of cache.tags ?? []) {
-						// 开启微博话题修正时，`#话题#` 里被误判的标签不参与删除
-						if (weiboRanges.length > 0 && positionInWeiboRanges(content, cached.position, weiboRanges)) {
-							continue;
-						}
+					const lineStarts = buildLineStarts(content);
+					const inlineTags = isWeiboTopicFixEnabled()
+						? filterTagsOutsideWeibo(content, cache.tags ?? [])
+						: cache.tags ?? [];
+					for (const cached of inlineTags) {
 						const body = cached.tag.replace(/^#+/, '');
 						if (!tagMatches(body.toLowerCase(), oldLower, includeSubtree)) continue;
 						const start = offsetAtLineCol(
 							content,
 							cached.position.start.line,
-							cached.position.start.col
+							cached.position.start.col,
+							lineStarts
 						);
 						if (start === null) continue;
-						const end = offsetAtLineCol(content, cached.position.end.line, cached.position.end.col);
+						const end = offsetAtLineCol(
+							content,
+							cached.position.end.line,
+							cached.position.end.col,
+							lineStarts
+						);
 						if (end === null || end < start) continue;
 						// 吃掉标签前的一个空格：删除后不留双空格
 						const trimmedStart = start > 0 && content[start - 1] === ' ' ? start - 1 : start;

@@ -397,9 +397,9 @@ export default class CSSSettingsPlugin extends Plugin {
 		this.hiddenTagFiles?.rebuild();
 	}
 
-	/** 「标签」设置里的微博话题修正开关（默认开启）。 */
+	/** 「标签」设置里的微博话题修正开关（默认关闭）。 */
 	isWeiboTopicFixEnabled(): boolean {
-		return this.linter?.settings?.fixWeiboTopics !== false;
+		return this.linter?.settings?.fixWeiboTopics === true;
 	}
 
 	/**
@@ -428,6 +428,7 @@ export default class CSSSettingsPlugin extends Plugin {
 		} else {
 			// 取消可能进行中的重建；过滤层已按开关退回原始缓存，通知核心视图重绘
 			this.weiboCacheGeneration += 1;
+			this.weiboCacheEntries.clear();
 			this.notifyWeiboMetadataChanged();
 		}
 	}

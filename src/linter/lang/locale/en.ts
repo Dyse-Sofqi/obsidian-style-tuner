@@ -349,7 +349,7 @@ export default {
     'tags': {
       'fix-weibo-topics': {
         'name': 'Fix Weibo-style topics (text wrapped in two #) being misread as tags',
-        'description': 'Obsidian reads <code>#topic#</code> as a tag named <code>#topic</code> (and the closing <code>#</code> can start a second tag when text follows). When enabled, the plugin stops treating this Weibo topic format as tags: reading view and live preview leave it as plain text, formatting rules no longer protect or move it as a tag, and the tag manager ignores it. Default on; the note content itself is never rewritten.',
+        'description': 'Obsidian reads <code>#topic#</code> as a tag named <code>#topic</code> (and the closing <code>#</code> can start a second tag when text follows). When enabled, the plugin stops treating this Weibo topic format as tags: reading view and live preview leave it as plain text, formatting rules no longer protect or move it as a tag, and the tag manager ignores it. Default off; the note content itself is never rewritten.',
       },
     },
     'debug': {
